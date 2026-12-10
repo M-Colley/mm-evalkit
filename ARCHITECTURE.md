@@ -144,6 +144,11 @@ mm_evalkit/
         └── pipeline.py
 ```
 
+`scripts/simulations/` holds the simulations behind numbers in the docstrings:
+`tost_bound.py` for the equivalence bound of the gait motor-control tests and
+`fatigue_linearity.py` for the fatigue stage (needs the `fatigue` extra).
+`tests/test_simulation_scripts.py` runs both with small settings.
+
 ## Workflow state
 
 Gait stages share [`GaitAnalysis`](src/mm_evalkit/workflows/gait/state.py). It owns:

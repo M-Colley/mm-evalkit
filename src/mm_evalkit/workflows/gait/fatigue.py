@@ -29,9 +29,10 @@ dynamics of the model, and the tracker would apply the same dynamics a second
 time. The activation and deactivation time constants of the tracker are
 therefore set to :data:`PASS_THROUGH_TAU`, so MA follows the exported activation
 within one step. With the time constants of the leg muscles in the model (10 and
-40 ms), alternating soleus bursts and pauses of 50 ms gave 37 % more MF than F times the time integral of
-the activation. Every control step of the whole episode is stepped at the
-archive ``dt``, from a rested state (MF = 0) per episode.
+40 ms), alternating soleus bursts and pauses of 50 ms gave 37.5 % more MF than F
+times the time integral of the activation. Every control step of the whole
+episode is stepped at the archive ``dt``, from a rested state (MF = 0) per
+episode.
 
 Values per episode:
 
@@ -50,12 +51,14 @@ average all episodes into one population value.
 Interpretation. The fatigue and recovery rates are below 0.02 per second. Over
 an episode of seconds, MF stays far below the MR limit and recovery is
 negligible, so the final MF of a muscle is F times the time integral of its
-activation to first order. In simulated episodes of 1 to 3 s with gait-like
-activations, the final MF of every muscle was within 0.7 % of this integral. The
-``mf_rate`` of a muscle then equals F times its mean activation. The lower-limb
-``mf_rate`` thus ranks policies like a mean activation weighted by the fatigue
-rate of each muscle group. The model departs from this weighting only for
-sustained loads over minutes or for loads near the MR limit.
+activation to first order. In simulated episodes with periodic burst
+activations, the final MF of every muscle was within 0.9 % of this value for
+episodes of 1 to 3 s. The deviation grew to 2.8 % at 10 s and 7.9 % at 30 s,
+mostly through recovery. ``scripts/simulations/fatigue_linearity.py``
+reproduces these numbers. For episodes of seconds, the ``mf_rate`` of a muscle
+therefore equals F times its mean activation. The lower-limb ``mf_rate`` thus
+ranks policies like a mean activation weighted by the fatigue rate of each
+muscle group.
 
 Limitations.
 
@@ -140,6 +143,11 @@ def _load_model():
     return model
 
 
+def make_tracker():
+    """3CC-r tracker of every exported muscle with pass-through activation dynamics."""
+    return _import_fatigue_model()(_load_model(), frame_skip=1, muscles=list(muscle_names_myo))
+
+
 def episode_fatigue(tracker, activations: np.ndarray, dt: float) -> np.ndarray:
     """Final fatigued fraction MF of every muscle after stepping the whole episode.
 
@@ -203,8 +211,7 @@ def _run_metrics(analysis: GaitAnalysis, run: PolicyRun, tracker, lower_limb: li
 
 def compute_fatigue_rows(analysis: GaitAnalysis) -> list[dict]:
     """Every fatigue value of the current selection; needs myo-sim and musclemimic-models."""
-    fatigue_class = _import_fatigue_model()
-    tracker = fatigue_class(_load_model(), frame_skip=1, muscles=list(muscle_names_myo))
+    tracker = make_tracker()
     lower_limb = list(lower_limb_indices())
     scope = "subject" if analysis.subject_based else "population"
     rows = []

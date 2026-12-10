@@ -184,13 +184,16 @@ non-significant difference test cannot show that a policy matches humans
 the pseudomedian difference. `hl_diff` holds its Hodges-Lehmann estimate. The
 margin of interest is 0.5 times the population SD of the reference values. This
 fraction is a convention, and a different fraction can change the conclusion. A
-bound of half the sample SD declared equivalence in 27 % to 34 % of simulated
+bound of half the sample SD declared equivalence in 27 % to 37 % of simulated
 datasets whose true difference equaled the margin. The bound is therefore half
 of a one-sided BCa lower confidence limit of the SD at level `1 - 0.025 / m` for
 the `m` tests of one policy. A row is `equivalent` when `p_tost_holm < 0.025`.
 The probability of any false equivalence claim per policy then stays below 0.05.
-In the same simulations, this procedure declared equivalence in at most 1.3 % of
-datasets.
+In the same simulations, this procedure declared equivalence in at most 1.6 % of
+datasets. Without a true difference and with paired noise of 0.5 SD, it
+declared equivalence in 46 % to 70 % of datasets with 20 subjects and in all
+datasets with 120 subjects.
+`scripts/simulations/tost_bound.py` reproduces these numbers.
 
 ### Inference, timing, and fatigue metrics
 
@@ -229,9 +232,11 @@ prints a note and writes no file. The archive stores the activation state, which
 already passed the activation dynamics of the model. The fatigue tracker
 therefore passes it through without a second activation filter. In simulated
 episodes of 1 to 3 s, the final fatigued fraction of each muscle was within
-0.7 % of its fatigue rate F times its activation integral. The lower-limb
+0.9 % of its fatigue rate F times its activation integral. The deviation grew to
+2.8 % at 10 s and 7.9 % at 30 s. For episodes of seconds, the lower-limb
 `mf_rate` thus ranks policies like a mean activation weighted by the fatigue
-rate of each muscle group. Gait120 EMG is normalized to maximal voluntary
+rate of each muscle group. `scripts/simulations/fatigue_linearity.py`
+reproduces these numbers. Gait120 EMG is normalized to maximal voluntary
 contraction (Boo et al., 2025). The cohort stores mean profiles per step, and
 3CC-r integrates the load of a whole episode, so no human fatigue reference
 exists. The values rank policies and muscles and do not predict endurance.

@@ -59,8 +59,9 @@ is a convention. A smaller fraction demands a closer match and yields fewer
 equivalent results, so the fraction must be reported with the conclusion.
 
 The population SD is unknown. A bound of half the sample SD declared equivalence in
-27 % (20 subjects) to 34 % (120 subjects) of simulated datasets whose true
-difference was exactly half the population SD with little spread. The bound in
+27 % to 37 % of simulated datasets whose true difference was exactly half the
+population SD with little spread (20 and 120 subjects, normal and exponential
+reference values). The bound in
 ``equivalence_bound`` is therefore :data:`EQUIVALENCE_SD_FRACTION` times a one-sided
 lower confidence limit of the SD (BCa bootstrap with :data:`BOUND_RESAMPLES`
 resamples, :func:`scipy.stats.bootstrap`). Its level is ``1 - BOUND_ALPHA / m`` for
@@ -68,10 +69,13 @@ the ``m`` equivalence tests of one policy. ``p_tost_holm`` is Holm-corrected ove
 TOST p-values of one policy, and ``equivalent`` means ``p_tost_holm < TOST_ALPHA``.
 A smaller bound only makes equivalence harder to show, so the probability of any
 false equivalence claim among the tests of one policy stays below
-``BOUND_ALPHA + TOST_ALPHA = 0.05``. In the simulations above this procedure
-declared equivalence in at most 1.3 % of datasets, also for exponentially
-distributed reference values. The smallest one-sided p of ``n_tost`` pairs is
-``2 ** -n_tost``, so equivalence needs ``2 ** -n_tost < TOST_ALPHA / m``.
+``BOUND_ALPHA + TOST_ALPHA = 0.05``. In the simulations above, this procedure
+declared equivalence in at most 1.6 % of datasets. Without a true difference and
+with paired noise of 0.5 SD, it declared equivalence in 70 % (normal) and 46 %
+(exponential) of datasets with 20 subjects and in all datasets with 120 subjects.
+``scripts/simulations/tost_bound.py`` reproduces these numbers for one test per
+policy. The smallest one-sided p of ``n_tost`` pairs is ``2 ** -n_tost``, so
+equivalence needs ``2 ** -n_tost < TOST_ALPHA / m``.
 
 * Boo, J., Seo, D., Kim, M., & Koo, S. (2025). Comprehensive human locomotion and
   electromyography dataset: Gait120. Scientific Data, 12, 1023.
