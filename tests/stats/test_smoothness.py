@@ -4,6 +4,7 @@ import pytest
 from mm_evalkit.stats.smoothness import (
     joint_space_smoothness,
     log_dimensionless_jerk,
+    segment_smoothness,
     spectral_arc_length,
 )
 
@@ -44,7 +45,41 @@ def test_scores_ignore_amplitude_and_angle_unit():
 
 def test_ldlj_ignores_duration():
     trajectory = _two_joint(_minimum_jerk())
-    assert joint_space_smoothness(trajectory, 50.0).ldlj == pytest.approx(joint_space_smoothness(trajectory, FS).ldlj)
+    # The fixed 10 Hz low-pass acts on a different share of the spectrum at each rate.
+    slow = joint_space_smoothness(trajectory, 50.0).ldlj
+    assert slow == pytest.approx(joint_space_smoothness(trajectory, FS).ldlj, rel=1e-2)
+
+
+def _sinusoid_periods(n_periods=3, period_s=2.0, fs=FS):
+    """Sinusoid that starts at a position peak, with ``n`` samples per period."""
+    n = round(period_s * fs)
+    t = np.arange(n_periods * n) / fs + period_s / 4
+    return np.deg2rad(30.0) * np.sin(2 * np.pi * t / period_s)[:, None], n
+
+
+def test_segments_are_cut_from_the_whole_trajectory_velocity():
+    # One period cut at its position peaks: LDLJ = -ln((2 pi)^4 / 2) analytically.
+    angles, n = _sinusoid_periods()
+    analytic = -np.log((2 * np.pi) ** 4 / 2)
+    (middle,) = segment_smoothness(angles, FS, [(n, 2 * n)])
+    assert middle.ldlj == pytest.approx(analytic, abs=0.01)
+    # Differentiating the segment alone uses one-sided edge differences.
+    assert joint_space_smoothness(angles[n : 2 * n], FS).ldlj < analytic - 1.0
+
+
+def test_the_low_pass_filter_suppresses_measurement_noise():
+    angles, n = _sinusoid_periods()
+    noisy = angles + np.deg2rad(0.01) * np.random.default_rng(1).normal(size=angles.shape)
+    (clean,) = segment_smoothness(angles, FS, [(n, 2 * n)])
+    (filtered,) = segment_smoothness(noisy, FS, [(n, 2 * n)])
+    assert filtered.ldlj == pytest.approx(clean.ldlj, abs=0.5)
+    unfiltered = log_dimensionless_jerk(np.gradient(noisy, 1 / FS, axis=0)[n : 2 * n], FS)
+    assert unfiltered < clean.ldlj - 3.0
+
+
+def test_segments_shorter_than_three_samples_have_no_score():
+    angles, _ = _sinusoid_periods()
+    assert segment_smoothness(angles, FS, [(0, 2)]) == [None]
 
 
 def test_a_still_trajectory_has_no_defined_smoothness():
@@ -68,3 +103,13 @@ def test_invalid_trajectories_are_rejected(angles, fs, message):
 def test_sparc_rejects_negative_speed():
     with pytest.raises(ValueError, match="non-negative"):
         spectral_arc_length(np.array([0.0, -1.0, 1.0]), FS)
+
+
+def test_segments_crossing_missing_samples_have_no_score():
+    angles, n = _sinusoid_periods()
+    angles = angles.copy()
+    angles[n + 10] = np.nan
+    first, second, third = segment_smoothness(angles, FS, [(0, n), (n, 2 * n), (2 * n, 3 * n)])
+    assert second is None
+    assert first is not None and third is not None
+    assert np.isfinite(third.ldlj)

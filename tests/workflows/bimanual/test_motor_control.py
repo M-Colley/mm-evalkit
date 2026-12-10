@@ -163,3 +163,20 @@ def test_missing_emg_keeps_smoothness():
     rows, _ = compute_motor_control(results, [Policy("p")], GROUPS, JOINTS)
     assert {r["metric"] for r in rows} == {"smoothness_sparc", "smoothness_ldlj"}
     assert pytest.approx(len(rows)) == 2 * 2 * 2
+
+
+def test_an_emg_noise_floor_does_not_count_as_cocontraction():
+    # The human envelopes get a constant floor of 10 % of their peak.
+    results = _results()
+    for trial in results.trials.values():
+        trial.emg_cycles[:] += 5.0
+    _, tests = compute_motor_control({"same": results}, [Policy("same")], GROUPS, JOINTS)
+    assert abs(_test(tests, "cocontraction_index", "same")["median_diff"]) < 10
+
+
+def test_fewer_than_six_subjects_give_descriptive_rows():
+    results = _results()
+    results.trials = {key: trial for key, trial in results.trials.items() if trial.subject in SUBJECTS[:5]}
+    _, tests = compute_motor_control({"tremor": results}, [Policy("tremor")], GROUPS, JOINTS)
+    assert all(t["n"] == 5 and np.isnan(t["p"]) and np.isnan(t["p_holm"]) for t in tests)
+    assert all(t["note"].startswith("underpowered") for t in tests)

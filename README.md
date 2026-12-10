@@ -155,29 +155,42 @@ selection.
 
 | Metric | Computation | Library | Why it matters |
 |---|---|---|---|
-| `cocontraction_index` | Shared area of two peak-normalized profiles, `200 * sum(min(a, b)) / sum(a + b)` in percent (Falconer & Winter, 1985), for tibialis anterior with soleus and medial gastrocnemius and for the lateral and medial quadriceps-hamstring pairs (Lewek et al., 2004) | NumPy | Co-contraction stiffens joints and costs energy. Effort-minimizing static optimization avoids it (Crowninshield & Brand, 1981), so the index separates stiffening policies from effort-minimizing ones. Effort and fatigue estimates computed from policy activations rise with co-contraction. |
-| `synergy_vaf`, `synergy_count_vaf90` | Variance accounted for by 1 to 6 NMF synergies of the peak-normalized subject-mean profile, and the smallest count with VAF of at least 0.90 (Lee & Seung, 1999; Tresch et al., 2006) | scikit-learn `NMF` | Four to five synergies account for healthy walking (Ivanenko et al., 2004; Clark et al., 2010). Fewer synergies indicate merged control, as after stroke and in cerebral palsy (Clark et al., 2010; Steele, Rozumalski & Schwartz, 2015). |
-| `synergy_similarity` | Mean cosine similarity of matched synergy weights at the median human synergy count; human-to-human pairs form the reference band | scikit-learn `NMF`, SciPy `linear_sum_assignment` | Tests whether the policy groups the same muscles as the matched human. |
-| `smoothness_sparc`, `smoothness_ldlj` | Spectral arc length of the joint-space speed and log dimensionless jerk of the angular-velocity vector on every raw gait cycle (Balasubramanian et al., 2012, 2015; Hogan & Sternad, 2009); the reference is the trajectory the policy tracked over the same frames | `monalysa` | Human movement is smooth (Flash & Hogan, 1985). Learned controllers can converge to bang-bang control (Seyde et al., 2021), and HCI user models penalize jerk for this reason (Fischer et al., 2021; Miazga et al., 2026). |
+| `cocontraction_index` | Shared area of two peak-normalized profiles, `200 * sum(min(a, b)) / sum(a + b)` in percent (Falconer & Winter, 1985), for tibialis anterior with soleus and medial gastrocnemius, the lateral and medial quadriceps-hamstring pairs, and the lateral and medial quadriceps-gastrocnemius pairs (Lewek et al., 2004). A pair with one silent muscle scores 0. | NumPy | Co-contraction stiffens joints and costs energy. Effort-minimizing static optimization avoids it (Crowninshield & Brand, 1981), so the index separates stiffening policies from effort-minimizing ones. Effort and fatigue estimates computed from policy activations rise with co-contraction. |
+| `coactivation` | Mean of `min(a, b)` over the cycle on the physical scale: policy activation, and Gait120 EMG relative to maximal voluntary contraction (Boo et al., 2025) | NumPy | The index removes amplitude, and this value keeps it. EMG maps nonlinearly to activation (Buchanan et al., 2004), so policy and human values are reported side by side without a test. |
+| `synergy_vaf`, `synergy_count_vaf90` | Variance accounted for by 1 to 6 NMF synergies of the peak-normalized subject-mean profile, and the smallest count with VAF of at least 0.90 (Lee & Seung, 1999; Tresch et al., 2006). A profile that stays below 0.90 with 6 synergies gets the censored count 7. | scikit-learn `NMF` | Four to five synergies account for healthy walking (Ivanenko et al., 2004; Clark et al., 2010). Fewer synergies indicate merged control, as after stroke and in cerebral palsy (Clark et al., 2010; Steele, Rozumalski & Schwartz, 2015). |
+| `synergy_similarity` | Mean cosine similarity of matched synergy weights at the median human synergy count. Human-human similarities of disjoint subject pairs form the reference. | scikit-learn `NMF`, SciPy `linear_sum_assignment` | Tests whether the policy groups the same muscles as the matched human. |
+| `smoothness_sparc`, `smoothness_ldlj` | Spectral arc length (SPARC) of the joint-space speed and log dimensionless jerk (LDLJ) of the angular-velocity vector per gait cycle (Balasubramanian et al., 2012, 2015; Hogan & Sternad, 2009). Each episode is low-pass filtered at 10 Hz and differentiated as a whole, and the velocity is then cut into cycles. The reference is the trajectory the policy tracked over the same frames. | `monalysa`, SciPy | Human movement is smooth (Flash & Hogan, 1985). Learned controllers can converge to bang-bang control (Seyde et al., 2021), and HCI user models penalize jerk for this reason (Fischer et al., 2021; Miazga et al., 2026). |
 
 Co-contraction and synergies use the subject-mean profiles that the human data
-provide. Both sides are peak-normalized per muscle, so the comparison does not
-depend on the EMG amplitude reference. Smoothness uses raw time series because
-the linear interpolation of phase-normalized cycles adds high-frequency content.
-Values closer to zero are smoother for both smoothness measures. Subject-based
-runs also write `motor_control_tests.csv`: paired Wilcoxon signed-rank tests of
-each policy against the matched human or tracked reference, Holm-corrected over
-all tests of one policy. Synergy structure depends on the recorded muscles and
-the task (Steele, Tresch & Perreault, 2015), so compare synergy metrics only across policies
+provide. Policy muscles whose peak activation stays below 1 % count as silent,
+because peak normalization would otherwise scale their noise to the range of an
+active muscle. Smoothness uses raw time series because the linear interpolation
+of phase-normalized cycles adds high-frequency content. Values closer to zero
+are smoother for both smoothness measures. Subject-based runs also write
+`motor_control_tests.csv`: paired Wilcoxon signed-rank tests of each policy
+against the matched human or tracked reference, Holm-corrected over all tests of
+one policy. With fewer than six non-zero paired differences, no two-sided p can
+fall below 0.05. Such rows get `p` NaN, stay descriptive, and leave the Holm
+family. Synergy structure depends on the recorded muscles and the task (Steele,
+Tresch & Perreault, 2015), so compare synergy metrics only across policies
 evaluated on the same muscle set. Full references are in the docstrings of
-`mm_evalkit.stats.muscle_coordination` and `mm_evalkit.stats.smoothness`.
+`mm_evalkit.stats.muscle_coordination`, `mm_evalkit.stats.smoothness`, and
+`mm_evalkit.workflows.gait.motor_control`.
 
 Subject-based runs add equivalence tests to `motor_control_tests.csv`. A
 non-significant difference test cannot show that a policy matches humans
 (Lakens, Scheel & Isager, 2018). The columns `p_tost`, `p_tost_holm`, and
-`equivalent` hold two one-sided Wilcoxon signed-rank tests (Schuirmann, 1987)
-against a bound of 0.5 times the between-subject SD of the reference sample. The
-bound is a convention, and a different fraction can change the conclusion.
+`equivalent` hold two one-sided Wilcoxon signed-rank tests (Schuirmann, 1987) of
+the pseudomedian difference. `hl_diff` holds its Hodges-Lehmann estimate. The
+margin of interest is 0.5 times the population SD of the reference values. This
+fraction is a convention, and a different fraction can change the conclusion. A
+bound of half the sample SD declared equivalence in 27 % to 34 % of simulated
+datasets whose true difference equaled the margin. The bound is therefore half
+of a one-sided BCa lower confidence limit of the SD at level `1 - 0.025 / m` for
+the `m` tests of one policy. A row is `equivalent` when `p_tost_holm < 0.025`.
+The probability of any false equivalence claim per policy then stays below 0.05.
+In the same simulations, this procedure declared equivalence in at most 1.3 % of
+datasets.
 
 ### Inference, timing, and fatigue metrics
 
@@ -185,33 +198,52 @@ The gait workflows write five further result files for every gait selection.
 
 | File | Computation | Library | Why it matters |
 |---|---|---|---|
-| `rsa_inference.csv` | Lower and upper noise ceiling of the human muscle RDMs (Nili et al., 2014); policy RSA with a 95 % percentile bootstrap interval over subjects (1000 resamples) | `rsatoolbox`, SciPy | An RSA value can only be judged against the ceiling that between-subject variability allows (Schütt et al., 2023). |
-| `curve_clusters.csv`, `curve_summary.csv` | Cluster-based sign-flip permutation tests of per-subject policy-human difference curves over the 100 cycle points, 1000 permutations, Holm over clusters (Maris & Oostenveld, 2007) | MNE-Python | RMSE and correlation cannot locate where in the gait cycle a policy departs from humans. Clusters give the phase ranges (Pataky, 2010). |
-| `distribution_tests.csv` | Energy-distance permutation test of policy against human per-subject profiles (Székely & Rizzo, 2013) and the ratio of mean pairwise distances | `hyppo`, SciPy | Tests whether a subject-matched policy keeps the differences between individuals. A dispersion ratio below 1 means compressed inter-individual variability. |
-| `activation_timing_metrics.csv`, `activation_timing_tests.csv` | Active phases above 20 % of the channel peak, with gaps and bursts shorter than 5 % of the cycle removed; duty cycle and Jaccard overlap of the active phases | NeuroKit2 `signal_binarize` and `events_find`, scikit-learn | Clinical gait EMG is read as on/off phases (Winter & Yack, 1987). A policy can correlate with EMG and still fire in the wrong phase. |
-| `fatigue_metrics.csv` | 3CC-r fatigue of every muscle over each rollout, driven by the recorded activations (Xia & Frey Law, 2008; Looft et al., 2018), with functional muscle-group parameters (Rakshit et al., 2021) | `myo-sim` (optional extra `fatigue`) | Links policy effort to the fatigue model that MyoSuite and HCI ergonomics studies use (Cheema et al., 2020). |
+| `rsa_inference.csv` | Lower and upper noise ceiling of the human muscle RDMs (Nili et al., 2014). Policy RSA against the subject RDMs with a t-interval over subjects. In subject-based runs the policy RSM is built from the mean of matched subjects, so a joint bootstrap resamples matched subjects and rebuilds the policy RSM (from 10 matched subjects). A policy RSM with undefined muscle pairs gets a ceiling over its own pairs. | `rsatoolbox`, SciPy | An RSA value can only be judged against the ceiling that between-subject variability allows (Schütt et al., 2023). |
+| `curve_clusters.csv`, `curve_summary.csv` | Cluster-based sign-flip permutation tests of per-subject policy-human difference curves over the 100 cycle points, with periodic adjacency and 1000 permutations (Maris & Oostenveld, 2007). The channel p value is the smallest cluster p value, Holm-corrected over the channels of one policy and signal. Muscle curves are tested in subject-matched runs only. | MNE-Python | RMSE and correlation cannot locate where in the gait cycle a policy departs from humans. Clusters give descriptive phase ranges (Pataky, Vanrenterghem & Robinson, 2015). |
+| `distribution_tests.csv` | Paired energy-distance permutation test of policy against human per-subject profiles, with the labels swapped within subjects (Székely & Rizzo, 2013). Channels are scaled by their pooled SD. Ratio of mean pairwise distances per signal and channel, with a paired subject bootstrap interval from 10 subjects. | SciPy | Tests whether a subject-matched policy keeps the differences between individuals. A dispersion ratio below 1 means compressed inter-individual variability. |
+| `activation_timing_metrics.csv`, `activation_timing_tests.csv` | Active phases above 10, 20, and 30 % of the channel peak, with gaps and bursts shorter than 5 % of the cycle removed. Duty cycle, peak activation, and Jaccard overlap of the active phases. Tests use 20 %, and human-human overlaps of disjoint subject pairs form the reference. | NeuroKit2 `signal_binarize` and `events_find`, scikit-learn | Clinical gait analysis reads EMG as onset and cessation times (Bogey, Barnes & Perry, 1992). A policy can correlate with EMG and still fire in the wrong phase. |
+| `fatigue_metrics.csv` | 3CC-r fatigue of every muscle over each rollout, driven by the recorded activations (Xia & Frey Law, 2008; Looft et al., 2018) with functional muscle-group parameters (Frey-Law et al., 2012; Rakshit et al., 2021). The primary value is the lower-limb `mf_rate`, the final fatigued fraction per second. | `myo-sim` (optional extra `fatigue`) | Links policy effort to the fatigue model that MyoSuite and HCI ergonomics studies use (Cheema et al., 2020). |
 
 Curve tests skip channels with fewer than 6 subjects, where the exact sign-flip
-test cannot reach p < 0.05. The noise ceiling is reported as a band without an
-interval. Its bootstrap
-reruns the ceiling on every resample, which took 9.5 s per resample for 120
-subjects. The energy test treats the matched subjects as two independent
-samples. Population-only datasets skip the subject-matched parts. NeuroKit2's
+test cannot reach p < 0.05. A Holm family of `m` channels can reach
+`p_holm < 0.05` only if `m` times the smallest attainable p is below 0.05. This
+allows 1, 3, 6, 12, 25, and 49 channels for 6, 7, 8, 9, 10, and 11 or more
+subjects. The noise ceiling is reported as a band without an interval. Its
+bootstrap reruns the ceiling on every resample, which took 9.5 s per resample
+for 120 subjects. Distribution tests need 7 subjects. Swapping every pair leaves
+the energy statistic unchanged, so the smallest p is `2 ** -(n - 1)`.
+Activation timing uses profiles averaged over cycles. Bogey, Barnes & Perry (1992)
+found that timing read from a plain ensemble average differs from
+stride-by-stride timing, and that an intensity-filtered average did not. The
+threshold and the minimum duration act as that filter. The rollouts store the
+activation state, which lags the neural command that EMG reflects. Policy
+muscles whose peak activation stays below 1 % count as silent.
+Population-only datasets skip the subject-matched parts. NeuroKit2's
 `emg_activation` is avoided in version 0.3.0: it compares a numeric
 `duration_min` with run lengths in samples, and it drops the activity that
 follows a short pause.
 
 Fatigue metrics need `pip install "mm-evalkit[fatigue]"`. The `myo-sim` package
 requires `mujoco<4`, so this extra installs MuJoCo 3. Without it, the stage
-prints a note and writes no file. Gait120 EMG is peak-normalized, so it cannot
-drive the 3CC-r model and no human fatigue reference exists. The values rank
-policies and muscles. Walking episodes are short relative to fatigue time
-constants, so they do not predict endurance.
+prints a note and writes no file. The archive stores the activation state, which
+already passed the activation dynamics of the model. The fatigue tracker
+therefore passes it through without a second activation filter. In simulated
+episodes of 1 to 3 s, the final fatigued fraction of each muscle was within
+0.7 % of its fatigue rate F times its activation integral. The lower-limb
+`mf_rate` thus ranks policies like a mean activation weighted by the fatigue
+rate of each muscle group. Gait120 EMG is normalized to maximal voluntary
+contraction (Boo et al., 2025). The cohort stores mean profiles per step, and
+3CC-r integrates the load of a whole episode, so no human fatigue reference
+exists. The values rank policies and muscles and do not predict endurance.
 
 The ULTRA-MoCap workflow writes `bimanual_motor_control_metrics.csv` and
 `bimanual_motor_control_tests.csv`. They hold SPARC and LDLJ of the primary-joint
 trajectory of every repetition and the biceps-triceps co-contraction index
-(Gribble et al., 2003), with paired Wilcoxon tests over subjects.
+(Gribble et al., 2003), with paired Wilcoxon tests over subjects. Each
+co-contraction channel is scaled to the range of the subject's trial-mean
+profiles, so the noise floor of a quiet sEMG envelope does not count as
+co-contraction (Burden, 2010). The default test split has three subjects, so its
+tests are descriptive.
 
 Each dataset command documents its complete configuration through `--help`.
 Input archives are validated before analysis starts.

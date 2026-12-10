@@ -18,7 +18,8 @@ from mm_evalkit.workflows.gait.state import KineticsCohort, KineticsCycles, Poli
 
 from .conftest import JOINTS, MUSCLES, make_analysis, make_cohort, make_run
 
-SUBJECTS = [51, 52, 53, 54, 55, 56]
+# Seven subjects: the distribution tests need at least seven.
+SUBJECTS = [51, 52, 53, 54, 55, 56, 57]
 
 
 def _profiles(rng, offset):

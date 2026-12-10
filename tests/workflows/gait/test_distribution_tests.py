@@ -4,7 +4,6 @@ import csv
 from dataclasses import replace
 
 import numpy as np
-import pytest
 
 from mm_evalkit.workflows.gait import distribution_tests
 
@@ -14,8 +13,6 @@ JOINTS = ["hip", "knee"]
 MUSCLES = ["m1", "m2"]
 SUBJECTS = list(range(51, 63))
 PHASE = np.linspace(0.0, 1.0, 100)
-
-pytestmark = pytest.mark.filterwarnings("ignore:The number of replications is low")
 
 
 def _analysis(tmp_path, *, spread=1.0, shift=0.0, subjects=SUBJECTS, subject_based=True):
@@ -49,50 +46,68 @@ def _analysis(tmp_path, *, spread=1.0, shift=0.0, subjects=SUBJECTS, subject_bas
     )
 
 
-def _by_signal(rows):
-    return {r["signal"]: r for r in rows}
+def _all(rows):
+    return {r["signal"]: r for r in rows if r["channel"] == "all"}
+
+
+def _rows(analysis):
+    return distribution_tests.compute_distribution_rows(analysis, reps=199, resamples=200)
 
 
 def test_matching_spread_is_not_flagged(tmp_path):
-    rows = _by_signal(distribution_tests.compute_distribution_rows(_analysis(tmp_path), reps=199))
+    rows = _all(_rows(_analysis(tmp_path)))
     assert abs(rows["joint"]["dispersion_ratio"] - 1.0) < 1e-9
     assert rows["joint"]["p"] > 0.05
     assert rows["joint"]["n_subjects"] == len(SUBJECTS)
 
 
-def test_compressed_spread_is_reported_by_the_ratio(tmp_path):
-    rows = _by_signal(distribution_tests.compute_distribution_rows(_analysis(tmp_path, spread=0.3), reps=199))
-    assert rows["joint"]["dispersion_ratio"] < 0.35
-    assert rows["joint"]["p"] <= 0.01
+def test_compressed_spread_is_reported_by_the_ratio_with_an_interval(tmp_path):
+    rows = _rows(_analysis(tmp_path, spread=0.3))
+    joint = _all(rows)["joint"]
+    assert joint["dispersion_ratio"] < 0.35
+    assert joint["ratio_ci_low"] <= joint["dispersion_ratio"] <= joint["ratio_ci_high"]
+    assert joint["p"] <= 0.01
+    channels = {r["channel"]: r for r in rows if r["signal"] == "joint"}
+    assert set(channels) == {"all", *JOINTS}
+    assert all(channels[j]["dispersion_ratio"] < 0.35 for j in JOINTS)
+    assert all(np.isnan(channels[j]["p"]) for j in JOINTS)
+
+
+def test_interval_is_empty_below_ten_subjects(tmp_path):
+    rows = _rows(_analysis(tmp_path, spread=0.3, subjects=SUBJECTS[:8]))
+    assert rows
+    assert all(np.isnan(r["ratio_ci_low"]) and np.isnan(r["ratio_ci_high"]) for r in rows)
+    assert all(np.isfinite(r["dispersion_ratio"]) for r in rows)
 
 
 def test_location_shift_is_detected_in_joints_and_amplitude_is_normalized_in_muscles(tmp_path):
-    rows = _by_signal(distribution_tests.compute_distribution_rows(_analysis(tmp_path, shift=0.0), reps=199))
+    rows = _all(_rows(_analysis(tmp_path, shift=0.0)))
     # Muscle curves are 4x the human scale and still match after peak normalization.
     assert rows["muscle"]["p"] > 0.05
-    shifted = _by_signal(distribution_tests.compute_distribution_rows(_analysis(tmp_path, shift=8.0), reps=199))
-    assert shifted["joint"]["p"] <= 0.01
+    assert _all(_rows(_analysis(tmp_path, shift=8.0)))["joint"]["p"] <= 0.01
 
 
-def test_holm_is_over_the_signals_of_a_policy(tmp_path):
-    rows = distribution_tests.compute_distribution_rows(_analysis(tmp_path, spread=0.3), reps=199)
-    assert len(rows) == 2
-    ordered = sorted(r["p"] for r in rows)
-    assert min(r["p_holm"] for r in rows) == min(1.0, 2 * ordered[0])
-    assert max(r["p_holm"] for r in rows) >= max(r["p"] for r in rows)
+def test_holm_is_over_the_all_rows_of_a_policy(tmp_path):
+    rows = _rows(_analysis(tmp_path, spread=0.3))
+    totals = [r for r in rows if r["channel"] == "all"]
+    assert len(totals) == 2
+    ordered = sorted(r["p"] for r in totals)
+    assert min(r["p_holm"] for r in totals) == min(1.0, 2 * ordered[0])
+    assert max(r["p_holm"] for r in totals) >= max(r["p"] for r in totals)
+    assert all(np.isnan(r["p_holm"]) for r in rows if r["channel"] != "all")
 
 
 def test_silent_muscle_subject_is_dropped_for_the_muscle_signal_only(tmp_path):
     analysis = _analysis(tmp_path)
     analysis.human.muscle_data[0, 0, :] = 0.0
-    rows = _by_signal(distribution_tests.compute_distribution_rows(analysis, reps=199))
+    rows = _all(_rows(analysis))
     assert rows["muscle"]["n_subjects"] == len(SUBJECTS) - 1
     assert rows["joint"]["n_subjects"] == len(SUBJECTS)
 
 
 def test_population_mode_and_small_cohorts_are_skipped(tmp_path):
     assert distribution_tests.write_distribution_tests(_analysis(tmp_path, subject_based=False)) is None
-    assert distribution_tests.write_distribution_tests(_analysis(tmp_path, subjects=SUBJECTS[:4])) is None
+    assert distribution_tests.write_distribution_tests(_analysis(tmp_path, subjects=SUBJECTS[:6])) is None
     assert not list(tmp_path.iterdir())
 
 
@@ -103,5 +118,8 @@ def test_csv_has_the_documented_columns(tmp_path):
         reader = csv.DictReader(stream)
         rows = list(reader)
         assert tuple(reader.fieldnames) == distribution_tests.FIELDS
-    assert {r["signal"] for r in rows} == {"joint", "muscle"}
-    assert all(float(r["p_holm"]) >= float(r["p"]) for r in rows)
+    assert distribution_tests.FIELDS[:4] == ("policy_id", "label", "signal", "channel")
+    assert len(rows) == 2 + len(JOINTS) + len(MUSCLES)
+    totals = [r for r in rows if r["channel"] == "all"]
+    assert {r["signal"] for r in totals} == {"joint", "muscle"}
+    assert all(float(r["p_holm"]) >= float(r["p"]) for r in totals)

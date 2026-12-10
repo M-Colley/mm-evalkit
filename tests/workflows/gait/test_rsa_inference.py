@@ -54,7 +54,6 @@ def test_rows_cover_ceiling_population_and_subject_matched_rsa(tmp_path):
         "noise_ceiling_lower",
         "noise_ceiling_upper",
         "population_rsa",
-        "population_rsa_relative_to_lower_ceiling",
         "subject_matched_rsa",
     }
     lower, upper = by_quantity["noise_ceiling_lower"], by_quantity["noise_ceiling_upper"]
@@ -63,7 +62,8 @@ def test_rows_cover_ceiling_population_and_subject_matched_rsa(tmp_path):
     assert "excluded_subjects=0" in lower["method"]
     assert lower["ci_low"] == "nan" and lower["n_bootstrap"] == ""
     assert by_quantity["population_rsa"]["policy_id"] == "policy"
-    assert by_quantity["population_rsa_relative_to_lower_ceiling"]["ci_low"] == "nan"
+    assert {row["n_pairs"] for row in rows} == {"15"}
+    assert all(row["n_pairs"] for row in rows)
     assert by_quantity["subject_matched_rsa"]["n_subjects"] == "5"
     assert np.isclose(float(by_quantity["subject_matched_rsa"]["estimate"]), np.mean([0.5, 0.6, 0.7, 0.8, 0.9]))
 
@@ -83,3 +83,48 @@ def test_fewer_than_three_valid_subjects_write_nothing(tmp_path):
 def test_population_only_analyses_have_no_subject_matched_row(tmp_path):
     rows = _read(rsa_inference.write_rsa_inference(_analysis(tmp_path, subject_based=False), n_bootstrap=N_BOOT))
     assert "subject_matched_rsa" not in {row["quantity"] for row in rows}
+
+
+def _with_policy_profiles(analysis, *, n=None, silent=False):
+    """Per-subject policy profiles for the first ``n`` subjects, optionally with a silent muscle."""
+    rng = np.random.default_rng(5)
+    base = rng.normal(size=(len(MUSCLES), 60))
+    run = analysis.policies[0]
+    ids = SUBJECTS if n is None else SUBJECTS[:n]
+    profiles = {s: base + rng.normal(size=base.shape) for s in ids}
+    if silent:
+        for profile in profiles.values():
+            profile[2] = 0.0
+    mean = np.mean(list(profiles.values()), axis=0)
+    run.profiles = replace(run.profiles, per_subject_muscle=profiles, population_muscle_rsm=compute_rsm(mean))
+    return run
+
+
+def test_subject_based_runs_with_few_matched_subjects_have_no_population_interval(tmp_path):
+    analysis = _analysis(tmp_path)
+    _with_policy_profiles(analysis)
+    rows = _read(rsa_inference.write_rsa_inference(analysis, n_bootstrap=N_BOOT))
+    population = next(row for row in rows if row["quantity"] == "population_rsa")
+    assert "matched_subjects=6" in population["method"]
+    assert population["ci_low"] == "nan"
+    assert population["n_bootstrap"] == str(N_BOOT)
+
+
+def test_policy_with_a_silent_muscle_gets_its_own_ceiling_that_bounds_the_score(tmp_path):
+    analysis = _analysis(tmp_path, subject_based=False)
+    _with_policy_profiles(analysis, silent=True)
+    rows = _read(rsa_inference.write_rsa_inference(analysis, n_bootstrap=N_BOOT))
+    ceilings = {(row["policy_id"], row["quantity"]): row for row in rows if row["quantity"].startswith("noise")}
+    assert set(ceilings) == {
+        ("", "noise_ceiling_lower"),
+        ("", "noise_ceiling_upper"),
+        ("policy", "noise_ceiling_lower"),
+        ("policy", "noise_ceiling_upper"),
+    }
+    assert ceilings[("", "noise_ceiling_lower")]["n_pairs"] == "15"
+    assert ceilings[("policy", "noise_ceiling_lower")]["n_pairs"] == "10"
+    population = next(row for row in rows if row["quantity"] == "population_rsa")
+    assert population["n_pairs"] == "10"
+    assert float(ceilings[("policy", "noise_ceiling_lower")]["estimate"]) <= float(
+        ceilings[("policy", "noise_ceiling_upper")]["estimate"]
+    )

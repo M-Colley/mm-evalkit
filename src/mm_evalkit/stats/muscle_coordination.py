@@ -5,17 +5,25 @@ channel. A policy that activates an agonist and its antagonist together, or one
 that drives every muscle with an independent pattern, can therefore score well on
 both. This module adds two established descriptors of muscle coordination.
 
-**Co-contraction index.** Simultaneous activation of antagonists stiffens a joint
-and costs metabolic energy. Static optimization with an effort criterion, such as
-the sum of cubed muscle stresses (Crowninshield & Brand, 1981), avoids antagonist
-activity that opposes the required joint moment. The index therefore separates
-effort-minimizing controllers from stiffening ones. The index of
-Falconer & Winter (1985) is the shared area of two activation profiles relative
-to their total area, ``CCI = 200 * sum(min(a, b)) / sum(a + b)`` in percent. It
-is 0 for activity that never overlaps and 100 for identical profiles. Indices
-from different methods disagree (Souissi et al., 2017), so one method is fixed
-here. Lewek et al. (2004) define medial and lateral knee indices from the same
-muscle pairs that the gait workflow uses.
+**Co-contraction.** Simultaneous activation of antagonists stiffens a joint and
+costs metabolic energy. Static optimization with an effort criterion, such as the
+sum of cubed muscle stresses (Crowninshield & Brand, 1981), avoids antagonist
+activity that opposes the required joint moment. Two descriptors are provided:
+
+* The index of Falconer & Winter (1985) is the shared area of two activation
+  profiles relative to their total area, ``CCI = 200 * sum(min(a, b)) / sum(a + b)``
+  in percent. It is 0 for activity that never overlaps and 100 for identical
+  profiles. With ``normalize=True`` each profile is scaled to its own peak, so the
+  index measures the temporal overlap of the two patterns and is independent of
+  their amplitude. A pair with exactly one silent muscle has an index of 0.
+* :func:`coactivation` is the mean of ``min(a, b)`` over the samples, the shared
+  area of Falconer & Winter (1985) per sample. On a physical scale, such as
+  activation or EMG relative to maximal voluntary contraction, it gives the
+  amplitude of co-contraction that the index removes.
+
+Indices from different methods disagree (Souissi et al., 2017), so one method is
+fixed here. Lewek et al. (2004) define medial and lateral knee indices from
+quadriceps-hamstring and quadriceps-gastrocnemius pairs.
 
 **Muscle synergies.** Non-negative matrix factorisation (Lee & Seung, 1999)
 decomposes a ``(muscles, samples)`` activation matrix into synergy weights and
@@ -45,6 +53,10 @@ Crowninshield, R. D., & Brand, R. A. (1981). A physiologically based criterion
 Falconer, K., & Winter, D. A. (1985). Quantitative assessment of co-contraction
     at the ankle joint in walking. Electromyography and Clinical
     Neurophysiology, 25(2-3), 135-149. PMID: 3987606
+Burden, A. (2010). How should we normalize electromyograms obtained from
+    healthy participants? What we have learned from over 25 years of research.
+    Journal of Electromyography and Kinesiology, 20(6), 1023-1035.
+    https://doi.org/10.1016/j.jelekin.2010.07.004
 Ivanenko, Y. P., Poppele, R. E., & Lacquaniti, F. (2004). Five basic muscle
     activation patterns account for muscle activity during human locomotion.
     Journal of Physiology, 556(1), 267-282. https://doi.org/10.1113/jphysiol.2003.057174
@@ -85,6 +97,8 @@ from scipy.optimize import linear_sum_assignment
 from sklearn.decomposition import NMF
 from sklearn.exceptions import ConvergenceWarning
 
+# Activation below 1 % of maximal activation counts as silence (see silence_below).
+ACTIVATION_FLOOR = 0.01
 NMF_RESTARTS = 5
 NMF_MAX_ITER = 500
 NMF_TOL = 1e-4
@@ -115,25 +129,96 @@ def peak_normalize(patterns: ArrayLike) -> np.ndarray:
     return np.where(valid, clipped / np.where(valid, peaks, 1.0), np.nan)
 
 
+def silence_below(profiles: ArrayLike, floor: float) -> np.ndarray:
+    """Copy of ``(channels, samples)`` profiles with every channel whose peak is below ``floor`` set to zero.
+
+    Peak normalization scales a near-silent channel to the range of an active
+    one. An absolute floor on a physical scale, such as 1 % of maximal
+    activation, marks such channels as silent first.
+    """
+    array = np.array(profiles, dtype=float)
+    if array.ndim != 2:
+        raise ValueError(f"Profiles must have shape (channels, samples), got {array.shape}.")
+    with np.errstate(invalid="ignore"):
+        peaks = np.max(array, axis=1)
+    array[np.isfinite(peaks) & (peaks < floor)] = 0.0
+    return array
+
+
+def range_normalize(cycle_sets, *, absolute_floor: float | None = None) -> list[np.ndarray]:
+    """Scale the cycles of one subject's trials to the range of the subject's ensemble averages.
+
+    ``cycle_sets`` holds one ``(cycles, channels, samples)`` array per trial. For
+    each channel the floor is the smallest and the peak the largest value of the
+    trial-mean profiles. Every sample becomes ``(x - floor) / (peak - floor)``,
+    clipped at zero. The floor removes a constant baseline, such as the noise floor
+    of an EMG envelope, which peak normalization alone turns into overlap. The
+    subject-level peak of the ensemble average is a dynamic normalization reference
+    (Burden, 2010) and keeps the amplitude differences between cycles and trials. A
+    channel without range, or with a peak below ``absolute_floor``, becomes zero.
+    """
+    arrays = [np.asarray(cycles, dtype=float) for cycles in cycle_sets]
+    if not arrays or any(array.ndim != 3 for array in arrays):
+        raise ValueError("range_normalize expects one (cycles, channels, samples) array per trial.")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        means = np.stack([np.nanmean(array, axis=0) for array in arrays])
+        floor = np.nanmin(means, axis=(0, 2))
+        peak = np.nanmax(means, axis=(0, 2))
+    span = peak - floor
+    silent = ~(span > 0)
+    if absolute_floor is not None:
+        silent |= ~(peak >= absolute_floor)
+    scale = np.where(silent, 1.0, span)
+    scaled = []
+    for array in arrays:
+        values = np.clip((array - floor[None, :, None]) / scale[None, :, None], 0.0, None)
+        values[:, silent, :] = 0.0
+        scaled.append(values)
+    return scaled
+
+
+def _profile_pair(agonist: ArrayLike, antagonist: ArrayLike) -> np.ndarray:
+    pair = np.vstack([np.asarray(agonist, dtype=float), np.asarray(antagonist, dtype=float)])
+    if pair.ndim != 2 or pair.shape[0] != 2 or pair.shape[1] < 2:
+        raise ValueError("Co-contraction requires two 1-D profiles of equal length with at least two samples.")
+    return pair
+
+
 def cocontraction_index(agonist: ArrayLike, antagonist: ArrayLike, *, normalize: bool = True) -> float:
     """Falconer & Winter (1985) co-contraction index of two profiles, in percent.
 
     ``normalize`` scales each profile to its own peak first, which makes profiles
     with different amplitude normalizations comparable. Set it to ``False`` only
     when both inputs share one physical scale, such as activations or EMG
-    normalized to maximal voluntary contraction. ``NaN`` marks a silent or
-    non-finite profile.
+    normalized to maximal voluntary contraction. A pair with exactly one silent
+    profile (no positive sample) has no shared area and gives 0. ``NaN`` marks two
+    silent profiles or a non-finite sample.
     """
-    pair = np.vstack([np.asarray(agonist, dtype=float), np.asarray(antagonist, dtype=float)])
-    if pair.ndim != 2 or pair.shape[1] < 2:
-        raise ValueError("Co-contraction requires two 1-D profiles of equal length with at least two samples.")
-    pair = peak_normalize(pair) if normalize else np.clip(pair, 0.0, None)
+    pair = _profile_pair(agonist, antagonist)
     if not np.isfinite(pair).all():
         return float("nan")
-    total = float(pair.sum())
-    if total <= 0:
+    pair = np.clip(pair, 0.0, None)
+    active = pair.max(axis=1) > 0
+    if not active.any():
         return float("nan")
-    return 200.0 * float(np.minimum(pair[0], pair[1]).sum()) / total
+    if not active.all():
+        return 0.0
+    if normalize:
+        pair = peak_normalize(pair)
+    return 200.0 * float(np.minimum(pair[0], pair[1]).sum()) / float(pair.sum())
+
+
+def coactivation(agonist: ArrayLike, antagonist: ArrayLike) -> float:
+    """Mean of ``min(a, b)`` over the samples of two profiles on one physical scale.
+
+    Negative samples count as zero. ``NaN`` marks a non-finite sample.
+    """
+    pair = _profile_pair(agonist, antagonist)
+    if not np.isfinite(pair).all():
+        return float("nan")
+    pair = np.clip(pair, 0.0, None)
+    return float(np.mean(np.minimum(pair[0], pair[1])))
 
 
 def variance_accounted_for(patterns: ArrayLike, reconstruction: ArrayLike) -> float:

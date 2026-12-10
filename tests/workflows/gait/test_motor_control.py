@@ -131,7 +131,7 @@ def test_reference_synergy_count_is_the_rounded_up_median():
     human = {
         1: [Fit(0.5), Fit(0.95)],
         2: [Fit(0.95), Fit(0.99)],
-        3: [Fit(0.5), Fit(0.6)],  # never reaches 0.90: counts as the maximum, 2
+        3: [Fit(0.5), Fit(0.6)],  # never reaches 0.90: censored at one above the largest count, 3
         4: None,
     }
     assert motor_control.reference_synergy_count(human) == 2
@@ -178,10 +178,91 @@ def test_equivalence_columns_are_written_and_holm_corrected(tmp_path):
     for test in finite:
         assert float(test["p_tost_holm"]) >= float(test["p_tost"])
         assert float(test["equivalence_bound"]) > 0
-        assert (test["equivalent"] == "True") == (float(test["p_tost_holm"]) < 0.05)
+        assert (test["equivalent"] == "True") == (float(test["p_tost_holm"]) < motor_control.TOST_ALPHA)
 
 
-def test_equivalence_bound_is_half_the_reference_sd_and_nan_for_one_value():
-    values = [1.0, 2.0, 4.0, np.nan]
-    assert motor_control._equivalence_bound(values) == 0.5 * np.std([1.0, 2.0, 4.0], ddof=1)
-    assert np.isnan(motor_control._equivalence_bound([1.0, np.nan]))
+def test_equivalence_bound_is_half_a_lower_confidence_limit_of_the_reference_sd():
+    values = np.random.default_rng(0).normal(size=40)
+    bound = motor_control.equivalence_bound([*values, np.nan])
+    assert 0 < bound < 0.5 * np.std(values, ddof=1)
+    # More tests per policy push the limit further down.
+    assert motor_control.equivalence_bound(values, n_tests=10) < bound
+    assert np.isnan(motor_control.equivalence_bound([1.0, 2.0, np.nan]))
+    assert np.isnan(motor_control.equivalence_bound([1.0, 1.0, 1.0, 1.0]))
+
+
+def test_an_unreached_vaf_threshold_gives_a_censored_count():
+    class Fit:
+        def __init__(self, vaf):
+            self.vaf = vaf
+
+    assert motor_control._synergy_count([Fit(0.5), Fit(0.6)]) == 3
+    assert motor_control._synergy_count([Fit(0.5), Fit(0.95)]) == 2
+    assert motor_control._synergy_count(None) is None
+
+
+def test_population_only_cohorts_get_human_rows_by_position(tmp_path):
+    from .conftest import make_config
+
+    analysis = _analysis(tmp_path)
+    analysis.config = make_config(dataset_name="Wang", subject_based=False)
+    analysis.human.subjects = []
+    rows = motor_control.compute_motor_control_rows(analysis)
+    positions = {str(i) for i in range(len(SUBJECTS))}
+    human = [row for row in rows if row["scope"] == "human"]
+    assert {row["unit_id"] for row in human} == positions
+    assert {row["unit"] for row in human} == {"profile"}
+    # Wang EMG has no MVC scale, so only the policy gets coactivation rows.
+    assert not [row for row in human if row["metric"] == "coactivation"]
+    assert _by_unit(rows, "population", "coactivation", "tibant_r-soleus_r", "policy")
+    similarity = {
+        row["unit_id"] for row in rows if row["scope"] == "population" and row["metric"] == "synergy_similarity"
+    }
+    assert similarity == positions
+
+
+def test_near_silent_policy_muscles_count_as_silent(tmp_path):
+    analysis = _analysis(tmp_path)
+    run = analysis.policies[0]
+    quiet = {}
+    for subject, profile in run.profiles.per_subject_muscle.items():
+        profile = profile.copy()
+        profile[1] *= 0.005 / profile[1].max()  # soleus peaks at 0.5 % activation
+        quiet[subject] = profile
+    run.profiles = replace(run.profiles, per_subject_muscle=quiet)
+    rows = motor_control.compute_motor_control_rows(analysis)
+    cci = _by_unit(rows, "subject_matched", "cocontraction_index", "tibant_r-soleus_r", "policy")
+    assert set(cci.values()) == {0.0}
+    # The silent muscle is a zero row of the factorization, so every subject keeps its synergies.
+    vaf = _by_unit(rows, "subject_matched", "synergy_vaf", "k=1", "policy")
+    assert set(vaf) == {str(s) for s in SUBJECTS}
+
+
+def test_human_coactivation_is_reported_for_mvc_normalized_emg(tmp_path):
+    rows = motor_control.compute_motor_control_rows(_analysis(tmp_path))
+    human = _by_unit(rows, "human", "coactivation", "vaslat_r-bflh_r")
+    policy = _by_unit(rows, "subject_matched", "coactivation", "vaslat_r-bflh_r", "policy")
+    assert set(human) == set(policy) == {str(s) for s in SUBJECTS}
+    assert all(policy[s] > human[s] for s in human)
+
+
+def test_disjoint_pairs_use_every_unit_once():
+    units = [str(u) for u in range(7)]
+    pairs = motor_control.disjoint_pairs(units)
+    flat = [u for pair in pairs for u in pair]
+    assert len(pairs) == 3 and len(set(flat)) == 6 and set(flat) <= set(units)
+    assert motor_control.disjoint_pairs(units) == pairs
+
+
+def test_similarity_uses_disjoint_pairs_and_tost_a_lower_sd_limit(tmp_path):
+    analysis = _analysis(tmp_path)
+    rows = motor_control.compute_motor_control_rows(analysis)
+    tests = motor_control.compute_motor_control_tests(analysis, rows)
+    similarity = next(t for t in tests if t["metric"] == "synergy_similarity")
+    assert similarity["n"] == len(SUBJECTS) // 2
+    cci = next(t for t in tests if t["channel"] == "tibant_r-soleus_r")
+    human = _by_unit(rows, "human", "cocontraction_index", "tibant_r-soleus_r")
+    assert cci["n_tost"] == len(SUBJECTS)
+    expected = motor_control.equivalence_bound(list(human.values()), n_tests=len(tests))
+    assert cci["equivalence_bound"] == expected
+    assert np.isfinite(cci["hl_diff"]) and cci["hl_diff"] > 0

@@ -22,27 +22,33 @@ All values are computed per movement cycle. The cycles are the repetitions that
 the workflow detects on the reference kinematics (``cycle_boundaries``) and, for
 sEMG, the subset fully covered by all electrodes (``muscle_cycle_boundaries``).
 
-* Smoothness: for each cycle, the raw angle trajectory, before time normalization, of
-  the :data:`~.constants.PRIMARY_JOINTS` of the analyzed arm is passed to
-  :func:`mm_evalkit.stats.smoothness.joint_space_smoothness` at
-  ``CONTROL_FREQUENCY_HZ`` (100 Hz). It returns SPARC of the joint-space speed
-  (Balasubramanian et al., 2012, 2015) and LDLJ of the angular-velocity vector
-  (Hogan & Sternad, 2009). Values closer to zero are smoother. The policy uses
-  ``policy_qpos``. The human uses ``reference_qpos``, the retargeted motion
-  capture trajectory that the rollout tracks over the same frames. Time
-  normalization is avoided because linear interpolation adds its own
-  high-frequency content.
+* Smoothness: the raw angle trajectory of the :data:`~.constants.PRIMARY_JOINTS` of
+  the analyzed arm, before time normalization, is low-pass filtered and
+  differentiated as a whole at ``CONTROL_FREQUENCY_HZ`` (100 Hz), and the velocity
+  is cut into the cycles (:func:`mm_evalkit.stats.smoothness.segment_smoothness`).
+  This returns SPARC of the joint-space speed (Balasubramanian et al., 2012, 2015)
+  and LDLJ of the angular-velocity vector (Hogan & Sternad, 2009) per cycle. Values
+  closer to zero are smoother. The policy uses ``policy_qpos``. The human uses
+  ``reference_qpos``, the retargeted motion capture trajectory that the rollout
+  tracks over the same frames. Time normalization is avoided because linear
+  interpolation adds its own high-frequency content.
 * Co-contraction: for each cycle, the Falconer and Winter (1985) index
   ``CCI = 200 * sum(min(a, b)) / sum(a + b)`` in percent, with biceps brachii as
   ``a`` and triceps brachii (long head) as ``b``. The human signals are the IM
   EMG4 and IM EMG5 envelopes. The policy signals are the electrode-mapped
   actuators combined as in the EMG comparison (:func:`.muscles.combine_groups`):
-  the mean of BIClong and BICshort for IM EMG4, and TRIlong for IM EMG5. Both
-  channels are peak-normalized within each cycle
-  (:func:`mm_evalkit.stats.muscle_coordination.cocontraction_index`, with
-  ``normalize=True``), because the sEMG is not scaled to maximal voluntary
-  contraction and policy activations have a different scale. The signals are
-  the time-normalized cycles (100 points) that the EMG comparison already uses.
+  the mean of BIClong and BICshort for IM EMG4, and TRIlong for IM EMG5. The
+  signals are the time-normalized cycles (100 points) that the EMG comparison
+  already uses. The sEMG is not scaled to maximal voluntary contraction, so each
+  channel is scaled per subject and source with
+  :func:`mm_evalkit.stats.muscle_coordination.range_normalize`: the floor and peak
+  of the subject's trial-mean profiles map to 0 and 1. Per-cycle peak
+  normalization would scale the noise floor of a quiet triceps envelope to the
+  range of an active muscle. For two Gaussian bursts with an SD of 8 % of the cycle,
+  centered at 30 % and 70 % of the cycle, a constant envelope floor of 5 % of the
+  peak raised the per-cycle peak-normalized index from 1.2 % to 21.1 %. Range
+  normalization returned 1.2 %. Policy channels whose peak activation stays below
+  :data:`~mm_evalkit.stats.muscle_coordination.ACTIVATION_FLOOR` count as silent.
 
 Unit of analysis and tests
 --------------------------
@@ -60,15 +66,19 @@ Limitations
 -----------
 * Three electrodes give one agonist-antagonist pair at the elbow. The index
   does not cover shoulder or wrist muscles.
-* Peak normalization removes amplitude. The index then measures the temporal
-  overlap of the two normalized profiles, and it
-  is sensitive to the single peak sample of each cycle.
+* Range normalization removes the absolute amplitude of each channel. The index
+  then measures the overlap of the two profiles relative to each muscle's range
+  in the subject. The floor subtraction also removes tonic co-activation that
+  never falls below the subject's lowest level.
 * Surface sEMG envelopes include cross-talk and filtering that the policy
   activations lack. Absolute CCI values are not comparable between policy and
   human beyond the paired test, and ULTRA-MoCap provides no MVC reference.
 * Human smoothness depends on the filtering and retargeting of the reference
   motion. SPARC and LDLJ differ in noise sensitivity, so both are reported.
-* The test unit is the subject, so the sample is small.
+* The test unit is the subject. With fewer than six subjects with a non-zero
+  difference no two-sided p can fall below 0.05, so ``p`` is NaN and the row is
+  descriptive (:func:`mm_evalkit.stats.wilcoxon.informative_p`). The default
+  ULTRA-MoCap test split has three subjects.
 
 References
 ----------
@@ -87,6 +97,10 @@ Balasubramanian, S., Melendez-Calderon, A., Roby-Brami, A., & Burdet, E. (2015).
 Hogan, N., & Sternad, D. (2009). Sensitivity of smoothness measures to movement
     duration, amplitude, and arrests. Journal of Motor Behavior, 41(6), 529-534.
     https://doi.org/10.3200/35-09-004-RC
+Burden, A. (2010). How should we normalize electromyograms obtained from healthy
+    participants? What we have learned from over 25 years of research. Journal of
+    Electromyography and Kinesiology, 20(6), 1023-1035.
+    https://doi.org/10.1016/j.jelekin.2010.07.004
 """
 
 from __future__ import annotations
@@ -98,9 +112,9 @@ from pathlib import Path
 
 import numpy as np
 
-from mm_evalkit.stats.muscle_coordination import cocontraction_index
-from mm_evalkit.stats.smoothness import joint_space_smoothness
-from mm_evalkit.stats.wilcoxon import MetricSamples, holm_correction, paired_wilcoxon
+from mm_evalkit.stats.muscle_coordination import ACTIVATION_FLOOR, cocontraction_index, range_normalize
+from mm_evalkit.stats.smoothness import segment_smoothness
+from mm_evalkit.stats.wilcoxon import MetricSamples, holm_correction, informative_p, paired_wilcoxon
 from mm_evalkit.workflows.bimanual.segmentation import complete_cycle_boundaries
 
 from .constants import CONTROL_FREQUENCY_HZ
@@ -165,15 +179,13 @@ def cycle_smoothness(
 ) -> dict[str, np.ndarray]:
     """SPARC and LDLJ of every complete raw cycle of ``qpos[:, joint_selection]``."""
     angles = np.asarray(qpos, dtype=float)[:, list(joint_selection)]
-    sparc, ldlj = [], []
-    for start, end in complete_cycle_boundaries(angles, list(boundaries)):
-        try:
-            scores = joint_space_smoothness(angles[start:end], fs)
-        except ValueError:
-            continue
-        sparc.append(scores.sparc)
-        ldlj.append(scores.ldlj)
-    return {"smoothness_sparc": np.asarray(sparc), "smoothness_ldlj": np.asarray(ldlj)}
+    scores = [
+        score for score in segment_smoothness(angles, fs, complete_cycle_boundaries(angles, list(boundaries))) if score
+    ]
+    return {
+        "smoothness_sparc": np.asarray([score.sparc for score in scores]),
+        "smoothness_ldlj": np.asarray([score.ldlj for score in scores]),
+    }
 
 
 def _group_index(groups: Sequence[MuscleGroup], channel: str) -> int | None:
@@ -183,9 +195,31 @@ def _group_index(groups: Sequence[MuscleGroup], channel: str) -> int | None:
     return None
 
 
-def cycle_cocontraction(profiles: np.ndarray, biceps: int, triceps: int) -> np.ndarray:
-    """CCI of every cycle of ``profiles`` with shape ``(cycles, electrodes, points)``."""
-    return np.asarray([cocontraction_index(cycle[biceps], cycle[triceps]) for cycle in profiles], dtype=float)
+def elbow_cycles(trial: TrialData, groups: Sequence[MuscleGroup]) -> dict[str, np.ndarray] | None:
+    """Biceps and triceps cycles ``(cycles, 2, points)`` of the policy and the human, or ``None``."""
+    biceps = _group_index(groups, BICEPS_CHANNEL)
+    triceps = _group_index(groups, TRICEPS_CHANNEL)
+    has_cycles = trial.activation_cycles is not None and trial.emg_cycles is not None
+    if biceps is None or triceps is None or not has_cycles or not len(trial.emg_cycles):
+        return None
+    combined = combine_groups(trial.activation_cycles, groups)
+    return {
+        "policy": np.asarray(combined, dtype=float)[:, [biceps, triceps], :],
+        "human": np.asarray(trial.emg_cycles, dtype=float)[:, [biceps, triceps], :],
+    }
+
+
+def subject_cocontraction(trial_cycles: Mapping[TrialKey, np.ndarray], *, absolute_floor=None) -> dict:
+    """Per-cycle CCI of every trial after range normalization within each subject (``key[2]``)."""
+    by_subject: dict[str, list[TrialKey]] = {}
+    for key in trial_cycles:
+        by_subject.setdefault(key[2], []).append(key)
+    values = {}
+    for keys in by_subject.values():
+        scaled = range_normalize([trial_cycles[key] for key in keys], absolute_floor=absolute_floor)
+        for key, cycles in zip(keys, scaled, strict=True):
+            values[key] = np.asarray([cocontraction_index(c[0], c[1], normalize=False) for c in cycles], dtype=float)
+    return values
 
 
 def trial_cycle_values(
@@ -193,18 +227,15 @@ def trial_cycle_values(
     groups: Sequence[MuscleGroup],
     joint_selection: Sequence[int],
 ) -> dict[str, dict[str, np.ndarray]]:
-    """Per-cycle values of one trial: ``{"policy": {metric: cycles}, "human": {...}}``."""
+    """Per-cycle smoothness of one trial: ``{"policy": {metric: cycles}, "human": {...}}``.
+
+    Co-contraction needs every trial of a subject and is added by
+    :func:`compute_motor_control`.
+    """
     values: dict[str, dict[str, np.ndarray]] = {"policy": {}, "human": {}}
     if trial.cycle_boundaries and len(joint_selection):
         values["policy"].update(cycle_smoothness(trial.policy_qpos, trial.cycle_boundaries, joint_selection))
         values["human"].update(cycle_smoothness(trial.reference_qpos, trial.cycle_boundaries, joint_selection))
-    biceps = _group_index(groups, BICEPS_CHANNEL)
-    triceps = _group_index(groups, TRICEPS_CHANNEL)
-    has_cycles = trial.activation_cycles is not None and trial.emg_cycles is not None
-    if biceps is not None and triceps is not None and has_cycles and len(trial.emg_cycles):
-        combined = combine_groups(trial.activation_cycles, groups)
-        values["policy"]["cocontraction_index"] = cycle_cocontraction(combined, biceps, triceps)
-        values["human"]["cocontraction_index"] = cycle_cocontraction(trial.emg_cycles, biceps, triceps)
     return values
 
 
@@ -247,9 +278,20 @@ def compute_motor_control(
         return [], []
 
     human_cycles: dict[TrialKey, dict[str, np.ndarray]] = {}
+    human_elbow: dict[TrialKey, np.ndarray] = {}
     for policy in policies:
+        policy_elbow = {}
+        for key, trial in results[policy.id].trials.items():
+            cycles = elbow_cycles(trial, groups)
+            if cycles is not None:
+                policy_elbow[key] = cycles["policy"]
+                human_elbow.setdefault(key, cycles["human"])
+        for key, values in subject_cocontraction(policy_elbow, absolute_floor=ACTIVATION_FLOOR).items():
+            trial_values[policy.id][key]["policy"]["cocontraction_index"] = values
         for key, values in trial_values[policy.id].items():
             human_cycles.setdefault(key, values["human"])
+    for key, values in subject_cocontraction(human_elbow).items():
+        human_cycles[key]["cocontraction_index"] = values
 
     rows: list[dict] = []
     samples: dict[tuple[str, str, str], MetricSamples] = {}
@@ -323,7 +365,7 @@ def compute_motor_control(
                     "median_human": result["median_b"],
                     "median_diff": result["median_diff"],
                     "W": result["W"],
-                    "p": result["p"],
+                    "p": informative_p(result),
                     "p_holm": float("nan"),
                     "effect_size": result["effect_size"],
                     "note": result["note"],

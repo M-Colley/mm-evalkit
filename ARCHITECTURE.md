@@ -12,7 +12,7 @@ files and recorded human data.
 | Kinetics | Joint moments and foot-contact forces | OpenSim inverse-dynamics moments and corrected Gait120 force-plate GRF | RMSE and Pearson waveform correlation |
 | Neuromuscular | Muscle activation | EMG | Muscle correlation and representational similarity analysis |
 | Motor control | Muscle activation and raw joint trajectories | EMG and the tracked reference trajectory | Co-contraction index, NMF synergy VAF, count and similarity, SPARC and LDLJ smoothness, muscle on/off timing, 3CC-r fatigue (optional) |
-| Inference | Subject-level profiles and metric samples | Human cohort | RSA noise ceiling and bootstrap intervals, TOST equivalence, cluster-based curve tests, energy-distance distribution tests |
+| Inference | Subject-level profiles and metric samples | Human cohort | RSA noise ceiling and intervals, TOST equivalence, cluster-based curve tests, paired energy-distance distribution tests |
 
 Each metric is reported at its valid population or subject-matched scope. Human
 reference baselines quantify between-subject variability, within-subject
@@ -107,11 +107,11 @@ mm_evalkit/
 ├── stats/
 │   ├── rsa.py                  # representational similarity
 │   ├── muscle_coordination.py  # co-contraction and NMF synergies (scikit-learn)
-│   ├── smoothness.py           # SPARC and LDLJ (monalysa)
+│   ├── smoothness.py           # SPARC and LDLJ (monalysa, SciPy)
 │   ├── activation_timing.py    # muscle on/off phases (NeuroKit2)
 │   ├── rsa_inference.py        # RSA noise ceiling and intervals (rsatoolbox)
 │   ├── curve_tests.py          # cluster-based permutation tests (MNE)
-│   ├── distribution_tests.py   # energy-distance tests (hyppo)
+│   ├── distribution_tests.py   # paired energy-distance tests (SciPy)
 │   ├── wilcoxon.py             # paired, equivalence, and Holm tests
 │   └── report.py               # statistical figures
 ├── rendering/

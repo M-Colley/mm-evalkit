@@ -1,11 +1,10 @@
 """Muscle on/off patterns of phase-normalized gait cycles and their overlap.
 
-Why it matters: correlation rewards a similar waveform shape. Clinical gait EMG
-is read as active and inactive phases, for example tibialis anterior around
-heel strike and soleus in mid to late stance (Winter & Yack, 1987). A policy
-can correlate moderately with human EMG and still be active in the wrong phase.
-The duty cycle and the Jaccard overlap of the active phases test the timing
-directly.
+Why it matters: correlation rewards a similar waveform shape. Clinical gait
+analysis reads EMG as onset and cessation times over the gait cycle (Bogey et al.,
+1992). A policy can correlate moderately with human EMG and still be active in the
+wrong phase. The duty cycle and the Jaccard overlap of the active phases test the
+timing directly.
 
 Computation, per channel of a ``(channels, samples)`` cycle:
 
@@ -23,11 +22,14 @@ intersection over the union of the two active sets, computed with
 ``sklearn.metrics.jaccard_score``. It is NaN when both channels are inactive
 throughout, because the overlap is undefined for two empty sets.
 
-Parameter choice: a fixed threshold relative to the peak is a simple amplitude
-rule in the family compared by Hodges & Bui (1996). It depends on the peak, so
-a single outlier cycle sample changes the pattern. Inputs are subject-mean
-profiles, which damps this. The threshold of 0.2 and the 5 % minimum duration
-are conventions.
+Parameter choice: the inputs are ensemble averages over cycles. Bogey et al. (1992)
+found that onset and cessation times read from the plain ensemble average of
+soleus EMG differed from stride-by-stride values, and that an intensity filtered
+average, which removes low-intensity and short-duration activity from the ensemble
+average, did not. The threshold relative to the peak and the minimum duration
+follow that filtering. The threshold depends on the peak, so a single outlier
+sample changes the pattern. The threshold of 0.2 and the 5 % minimum duration are
+conventions, and the gait workflow also reports 0.1 and 0.3.
 
 Why not ``neurokit2.emg_activation`` (Makowski et al., 2021), version 0.3.0:
 
@@ -46,20 +48,19 @@ Limitations: the binary pattern ignores amplitude. Muscle activation of a
 policy and surface EMG of a human have different amplitude distributions, and a
 fixed relative threshold gives them different duty cycles even with equal
 timing. Surface EMG has crosstalk and a low-pass envelope that widens bursts.
-A channel without any positive sample is silent: it is all inactive and its
-Jaccard index with another silent channel is NaN. A channel with non-finite
-samples is undefined and yields NaN.
+The rollouts store the muscle activation state, which lags the
+commanded excitation through the activation dynamics of the muscle model, so
+policy onsets are late relative to the neural command. EMG reflects that command
+before the activation delay, so a policy that matches human timing in its
+excitation can appear late here. A channel without any positive sample is
+silent: it is all inactive and its Jaccard index with another silent channel is
+NaN. A channel with non-finite samples is undefined and yields NaN.
 
 References:
 
-* Winter, D. A., & Yack, H. J. (1987). EMG profiles during normal human
-  walking: stride-to-stride and inter-subject variability.
-  Electroencephalography and Clinical Neurophysiology, 67(5), 402-411.
-  https://doi.org/10.1016/0013-4694(87)90003-4
-* Hodges, P. W., & Bui, B. H. (1996). A comparison of computer-based methods
-  for the determination of onset of muscle contraction using electromyography.
-  Electroencephalography and Clinical Neurophysiology, 101(6), 511-519.
-  https://doi.org/10.1016/S0921-884X(96)95190-5
+* Bogey, R. A., Barnes, L. A., & Perry, J. (1992). Computer algorithms to
+  characterize individual subject EMG profiles during gait. Archives of Physical
+  Medicine and Rehabilitation, 73(9), 835-841. PMID 1514893.
 * Makowski, D., Pham, T., Lau, Z. J., Brammer, J. C., Lespinasse, F., Pham, H.,
   Schoelzel, C., & Chen, S. H. A. (2021). NeuroKit2: a Python toolbox for
   neurophysiological signal processing. Behavior Research Methods, 53,

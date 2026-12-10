@@ -19,10 +19,14 @@ SUBJECTS = [51, 52]
 DT = 0.01
 
 
-def _write_rollout(path: Path, levels: dict[int, float], frames: dict[int, int]) -> Path:
+def _write_rollout(path: Path, levels: dict, frames: dict[int, int]) -> Path:
+    """One episode per level: a constant, a series over frames, or a (frames, muscles) array."""
     arrays = {"dt": np.array(DT)}
     for episode, level in levels.items():
-        arrays[f"episode_{episode}_muscle_activations"] = np.full((frames[episode], len(muscle_names_myo)), level)
+        values = np.asarray(level, dtype=float)
+        if values.ndim < 2:
+            values = np.broadcast_to(values.reshape(-1, 1), (frames[episode], len(muscle_names_myo)))
+        arrays[f"episode_{episode}_muscle_activations"] = values
     np.savez(path, **arrays)
     return path
 
@@ -124,3 +128,32 @@ class TestWithMyoSim:
             rows = list(reader)
         assert tuple(reader.fieldnames) == fatigue.FIELDS
         assert {r["channel"] for r in rows if r["metric"] == "final_mf"} == set(GAIT_MUSCLES)
+        assert {r["channel"] for r in rows if r["metric"] == "mean_final_mf"} == {
+            fatigue.LOWER_LIMB,
+            fatigue.ALL_MUSCLES,
+        }
+
+    def test_the_tracker_follows_the_exported_activation(self, tmp_path):
+        from myo_sim.physics.fatigue import MUSCLE_FATIGUE_PARAMS
+
+        # 50 ms on and 50 ms off. The time constants of soleus in the model (10 and 40 ms) gave
+        # 37 % more MF than F times the activation integral; recovery during the off
+        # phases lowers pass-through MF by about 1 %.
+        frames = 300
+        square = 0.6 * (np.arange(frames) // 5 % 2 == 0)
+        rows = fatigue.compute_fatigue_rows(_analysis(tmp_path, {0: square}, {0: frames}))
+        rate = MUSCLE_FATIGUE_PARAMS["Ankle-Plantarflexor"]["F"]
+        expected = rate * square.sum() * DT
+        assert _value(rows, "final_mf", "soleus_r") == pytest.approx(expected, rel=0.02)
+        assert _value(rows, "mf_rate", "soleus_r") == pytest.approx(expected / (frames * DT), rel=0.02)
+
+    def test_lower_limb_means_exclude_trunk_and_arm_muscles(self, tmp_path):
+        legs = list(fatigue.lower_limb_indices())
+        assert len(legs) == 80
+        assert {muscle_names_myo.index(name) for name in GAIT_MUSCLES} <= set(legs)
+        activation = np.zeros((200, len(muscle_names_myo)))
+        activation[:, legs] = 0.5
+        rows = fatigue.compute_fatigue_rows(_analysis(tmp_path, {0: activation}, {0: 200}))
+        assert _value(rows, "mean_activation", fatigue.LOWER_LIMB) == pytest.approx(0.5)
+        assert _value(rows, "mean_activation") == pytest.approx(0.5 * 80 / len(muscle_names_myo))
+        assert _value(rows, "mf_rate", fatigue.LOWER_LIMB) > _value(rows, "mf_rate") > 0
