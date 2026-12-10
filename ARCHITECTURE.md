@@ -11,6 +11,7 @@ files and recorded human data.
 | Kinematics | Joint angles | OpenSim IK or a shared retargeted trajectory | RMSE and Pearson waveform correlation |
 | Kinetics | Joint moments and foot-contact forces | OpenSim inverse-dynamics moments and corrected Gait120 force-plate GRF | RMSE and Pearson waveform correlation |
 | Neuromuscular | Muscle activation | EMG | Muscle correlation and representational similarity analysis |
+| Motor control | Muscle activation and raw joint trajectories | EMG and the tracked reference trajectory | Co-contraction index, NMF synergy VAF, count and similarity, SPARC and LDLJ smoothness |
 
 Each metric is reported at its valid population or subject-matched scope. Human
 reference baselines quantify between-subject variability, within-subject
@@ -104,6 +105,8 @@ mm_evalkit/
 │   └── motion_sets.py          # ordered trajectory identities
 ├── stats/
 │   ├── rsa.py                  # representational similarity
+│   ├── muscle_coordination.py  # co-contraction and NMF synergies (scikit-learn)
+│   ├── smoothness.py           # SPARC and LDLJ (monalysa)
 │   ├── wilcoxon.py             # paired tests and Holm correction
 │   └── report.py               # statistical figures
 ├── rendering/
@@ -120,6 +123,7 @@ mm_evalkit/
     │   ├── kinetics_data.py    # rollout/reference kinetic profiles
     │   ├── human_data.py       # human cohort and gait selection
     │   ├── metrics.py / kinetics_metrics.py
+    │   ├── motor_control.py    # co-contraction, synergies, smoothness
     │   ├── references.py / statistics.py
     │   ├── diagnostics.py / reporting.py / plotting/
     │   └── pipeline.py

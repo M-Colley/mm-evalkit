@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import human_data, kinetics_metrics, metrics, references, reporting, statistics
+from . import human_data, kinetics_metrics, metrics, motor_control, references, reporting, statistics
 from .models import NoSubjectsForGaitError
 from .plotting import kinematics, kinetics, muscles, rsa, summary
 from .state import GaitAnalysis
@@ -34,6 +34,7 @@ def _compute_and_report(analysis: GaitAnalysis):
     references.compute_policy_within_subject_variability(analysis)
     reporting.print_metrics(analysis)
     kinetics_metrics.write_kinetics_metrics(analysis)
+    motor_control.write_motor_control_metrics(analysis)
     statistics.compute_wilcoxon_tests(analysis)
     generate_all_plots(analysis)
 

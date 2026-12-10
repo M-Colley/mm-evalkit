@@ -15,6 +15,9 @@ rollout NPZ files with recorded human data at three physiological levels:
 - neuromuscular behavior: muscle-activation correlation and muscle RSA against
   human EMG.
 
+The gait workflows add motor-control metrics: agonist-antagonist co-contraction,
+muscle-synergy structure, and joint-space movement smoothness.
+
 The benchmark produces population and subject-matched metrics, human reference
 baselines, statistical reports, figures, and exclusion audits.
 
@@ -136,6 +139,35 @@ Evaluation outputs include:
 
 Gait120 kinetics writes `kinetics_profiles.svg`, `kinetics_metrics.svg`,
 `kinetics_metrics.csv`, and `kinetics_input_omissions.csv`.
+
+### Motor-control metrics
+
+Waveform RMSE, Pearson correlation, and RSA miss three failure modes of
+muscle-driven policies. Correlation and RSA ignore the amplitude of each
+channel, so they cannot detect antagonists that fire together. Averaging cycles
+cancels jitter that differs between repetitions. Per-muscle scores do not
+describe how many independent activation patterns the controller uses. The Gait120
+and Wang workflows therefore write `motor_control_metrics.csv` for every gait
+selection.
+
+| Metric | Computation | Library | Why it matters |
+|---|---|---|---|
+| `cocontraction_index` | Shared area of two peak-normalized profiles, `200 * sum(min(a, b)) / sum(a + b)` in percent (Falconer & Winter, 1985), for tibialis anterior with soleus and medial gastrocnemius and for the lateral and medial quadriceps-hamstring pairs (Lewek et al., 2004) | NumPy | Co-contraction stiffens joints and costs energy. Effort-minimizing static optimization avoids it (Crowninshield & Brand, 1981), so the index separates stiffening policies from effort-minimizing ones. Effort and fatigue estimates computed from policy activations rise with co-contraction. |
+| `synergy_vaf`, `synergy_count_vaf90` | Variance accounted for by 1 to 6 NMF synergies of the peak-normalized subject-mean profile, and the smallest count with VAF of at least 0.90 (Lee & Seung, 1999; Tresch et al., 2006) | scikit-learn `NMF` | Four to five synergies account for healthy walking (Ivanenko et al., 2004; Clark et al., 2010). Fewer synergies indicate merged control, as after stroke and in cerebral palsy (Clark et al., 2010; Steele, Rozumalski & Schwartz, 2015). |
+| `synergy_similarity` | Mean cosine similarity of matched synergy weights at the median human synergy count; human-to-human pairs form the reference band | scikit-learn `NMF`, SciPy `linear_sum_assignment` | Tests whether the policy groups the same muscles as the matched human. |
+| `smoothness_sparc`, `smoothness_ldlj` | Spectral arc length of the joint-space speed and log dimensionless jerk of the angular-velocity vector on every raw gait cycle (Balasubramanian et al., 2012, 2015; Hogan & Sternad, 2009); the reference is the trajectory the policy tracked over the same frames | `monalysa` | Human movement is smooth (Flash & Hogan, 1985). Learned controllers can converge to bang-bang control (Seyde et al., 2021), and HCI user models penalize jerk for this reason (Fischer et al., 2021; Miazga et al., 2026). |
+
+Co-contraction and synergies use the subject-mean profiles that the human data
+provide. Both sides are peak-normalized per muscle, so the comparison does not
+depend on the EMG amplitude reference. Smoothness uses raw time series because
+the linear interpolation of phase-normalized cycles adds high-frequency content.
+Values closer to zero are smoother for both smoothness measures. Subject-based
+runs also write `motor_control_tests.csv`: paired Wilcoxon signed-rank tests of
+each policy against the matched human or tracked reference, Holm-corrected over
+all tests of one policy. Synergy structure depends on the recorded muscles and
+the task (Steele, Tresch & Perreault, 2015), so compare synergy metrics only across policies
+evaluated on the same muscle set. Full references are in the docstrings of
+`mm_evalkit.stats.muscle_coordination` and `mm_evalkit.stats.smoothness`.
 
 Each dataset command documents its complete configuration through `--help`.
 Input archives are validated before analysis starts.
