@@ -6,10 +6,10 @@ that drives every muscle with an independent pattern, can therefore score well o
 both. This module adds two established descriptors of muscle coordination.
 
 **Co-contraction index.** Simultaneous activation of antagonists stiffens a joint
-and costs metabolic energy. Static optimisation with an effort criterion, such as
+and costs metabolic energy. Static optimization with an effort criterion, such as
 the sum of cubed muscle stresses (Crowninshield & Brand, 1981), avoids antagonist
 activity that opposes the required joint moment. The index therefore separates
-effort-minimising controllers from stiffening ones. The index of
+effort-minimizing controllers from stiffening ones. The index of
 Falconer & Winter (1985) is the shared area of two activation profiles relative
 to their total area, ``CCI = 200 * sum(min(a, b)) / sum(a + b)`` in percent. It
 is 0 for activity that never overlaps and 100 for identical profiles. Indices
@@ -26,11 +26,11 @@ walking (Ivanenko et al., 2004; Clark et al., 2010). Fewer synergies indicate me
 control, as after stroke (Clark et al., 2010) and in cerebral palsy (Steele et al.,
 2015a). Synergy structure depends on the recorded muscles and the task (Steele
 et al., 2015b), so policy and human synergies are only compared over the same
-muscles, samples, and normalisation.
+muscles, samples, and normalization.
 
-VAF uses the uncentred total sum of squares, the convention of the synergy
+VAF uses the uncentered total sum of squares, the convention of the synergy
 literature (Torres-Oviedo et al., 2006). Synergies are extracted with
-scikit-learn's NMF. The best of several initialisations is kept because NMF
+scikit-learn's NMF. The best of several initializations is kept because NMF
 converges to local minima.
 
 References
@@ -119,9 +119,9 @@ def cocontraction_index(agonist: ArrayLike, antagonist: ArrayLike, *, normalize:
     """Falconer & Winter (1985) co-contraction index of two profiles, in percent.
 
     ``normalize`` scales each profile to its own peak first, which makes profiles
-    with different amplitude normalisations comparable. Set it to ``False`` only
+    with different amplitude normalizations comparable. Set it to ``False`` only
     when both inputs share one physical scale, such as activations or EMG
-    normalised to maximal voluntary contraction. ``NaN`` marks a silent or
+    normalized to maximal voluntary contraction. ``NaN`` marks a silent or
     non-finite profile.
     """
     pair = np.vstack([np.asarray(agonist, dtype=float), np.asarray(antagonist, dtype=float)])
@@ -168,8 +168,8 @@ def extract_synergies(
 ) -> Synergies:
     """Best-of-``n_init`` NMF of ``(muscles, samples)`` patterns.
 
-    The first initialisation is the deterministic NNDSVDa; the others are seeded
-    random initialisations. Weight columns are scaled to unit norm and the
+    The first initialization is the deterministic NNDSVDa; the others are seeded
+    random initializations. Weight columns are scaled to unit norm and the
     activations absorb the scale, so ``weights @ activations`` is unchanged.
     """
     data = _nonnegative_matrix(patterns)

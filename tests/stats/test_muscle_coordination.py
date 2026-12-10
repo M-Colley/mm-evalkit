@@ -14,8 +14,8 @@ from mm_evalkit.stats.muscle_coordination import (
 T = np.linspace(0.0, 1.0, 100)
 
 
-def _burst(centre, width=0.08):
-    return np.exp(-(((T - centre) / width) ** 2))
+def _burst(center, width=0.08):
+    return np.exp(-(((T - center) / width) ** 2))
 
 
 def _planted(seed=0, n_muscles=8):
@@ -37,7 +37,7 @@ def test_cci_matches_the_shared_area_formula():
     assert cocontraction_index(agonist, antagonist) == pytest.approx(50.0)
 
 
-def test_cci_is_symmetric_and_amplitude_free_when_normalised():
+def test_cci_is_symmetric_and_amplitude_free_when_normalized():
     a, b = _burst(0.3), 0.2 * _burst(0.4)
     assert cocontraction_index(a, b) == pytest.approx(cocontraction_index(b, a))
     assert cocontraction_index(5 * a, b) == pytest.approx(cocontraction_index(a, b))
@@ -70,7 +70,7 @@ def test_similarity_ignores_synergy_order_and_scale():
     assert synergy_similarity(weights, 3.0 * weights[:, ::-1]) == pytest.approx(1.0)
 
 
-def test_vaf_uses_the_uncentred_total_sum_of_squares():
+def test_vaf_uses_the_uncentered_total_sum_of_squares():
     data = np.array([[1.0, 1.0], [1.0, 1.0]])
     assert variance_accounted_for(data, np.zeros_like(data)) == pytest.approx(0.0)
     assert variance_accounted_for(data, data) == pytest.approx(1.0)

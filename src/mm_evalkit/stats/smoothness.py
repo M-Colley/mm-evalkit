@@ -13,7 +13,7 @@ module scores smoothness on single repetitions, before any averaging.
 Both measures are computed from the joint-space movement of the evaluated joints:
 
 * **SPARC** (spectral arc length; Balasubramanian et al., 2012, 2015) is the arc
-  length of the normalised Fourier magnitude spectrum of the speed profile, up to
+  length of the normalized Fourier magnitude spectrum of the speed profile, up to
   an adaptive cut-off frequency. It is the primary measure because it is
   insensitive to amplitude and duration and robust to measurement noise.
 * **LDLJ** (log dimensionless jerk; Hogan & Sternad, 2009; Balasubramanian et
