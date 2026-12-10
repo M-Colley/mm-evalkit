@@ -6,7 +6,7 @@ Each measure uses the unit that the human data provide:
 
 * Co-contraction and synergies use the subject-mean activation profile of each
   policy subject and the subject-mean EMG profile of the matching human subject.
-  Both are peak-normalised per muscle, so neither the unknown EMG amplitude
+  Both are peak-normalized per muscle, so neither the unknown EMG amplitude
   reference nor the activation scale enters the comparison. A population-only
   dataset scores the policy population profile against every human subject.
 * Synergy weights are compared at one synergy count for all profiles: the median
@@ -14,13 +14,35 @@ Each measure uses the unit that the human data provide:
   current selection. The human-to-human similarity is the reference band.
 * Smoothness uses the raw rollout joint trajectories of every retained gait
   cycle at the rollout ``dt``. The reference is the trajectory the policy tracked
-  over the same frames. Phase-normalised cycles are not used because their linear
+  over the same frames. Phase-normalized cycles are not used because their linear
   interpolation adds high-frequency content of its own.
 
 Every value is written to ``motor_control_metrics.csv``. Subject-based analyses
 also write ``motor_control_tests.csv`` with paired Wilcoxon signed-rank tests of
 the policy against the matching human or tracked reference, Holm-corrected over
 all tests of one policy.
+
+A non-significant Wilcoxon test does not show that a policy matches the reference.
+Each test row therefore also carries a paired equivalence test (two one-sided
+Wilcoxon signed-rank tests, TOST, :func:`mm_evalkit.stats.wilcoxon.paired_equivalence`).
+The equivalence bound is :data:`EQUIVALENCE_SD_FRACTION` times the sample standard
+deviation (ddof=1) of the reference values of that comparison: the human values, the
+tracked-reference smoothness values, or the human-human similarity values. This bound
+is a convention. A smaller fraction demands a closer match and yields fewer
+equivalent results, a larger fraction yields more, so the fraction changes the
+conclusion and must be reported with it. ``p_tost_holm`` is Holm-corrected over the
+TOST p-values of one policy, and ``equivalent`` means ``p_tost_holm < 0.05``.
+
+* Schuirmann, D. J. (1987). A comparison of the two one-sided tests procedure and the
+  power approach for assessing the equivalence of average bioavailability. Journal of
+  Pharmacokinetics and Biopharmaceutics, 15, 657-680.
+  https://doi.org/10.1007/BF01068419
+* Lakens, D. (2017). Equivalence tests: a practical primer for t tests, correlations,
+  and meta-analyses. Social Psychological and Personality Science, 8, 355-362.
+  https://doi.org/10.1177/1948550617697177
+* Lakens, D., Scheel, A. M., & Isager, P. M. (2018). Equivalence testing for
+  psychological research: a tutorial. Advances in Methods and Practices in
+  Psychological Science, 1, 259-269. https://doi.org/10.1177/2515245918770963
 """
 
 from __future__ import annotations
@@ -41,7 +63,7 @@ from mm_evalkit.stats.muscle_coordination import (
     synergy_similarity,
 )
 from mm_evalkit.stats.smoothness import joint_space_smoothness
-from mm_evalkit.stats.wilcoxon import holm_correction, paired_wilcoxon
+from mm_evalkit.stats.wilcoxon import holm_correction, paired_equivalence, paired_wilcoxon
 
 from .numerics import finite_mean
 from .state import GaitAnalysis, PolicyRun
@@ -57,6 +79,8 @@ COCONTRACTION_PAIRS = (
 )
 MAX_SYNERGIES = 6
 VAF_THRESHOLD = 0.90
+EQUIVALENCE_SD_FRACTION = 0.5
+EQUIVALENCE_ALPHA = 0.05
 # Rollout joint arrays start with six root coordinates (see policy_data and loading).
 ROOT_COORDINATES = 6
 
@@ -78,6 +102,10 @@ TEST_FIELDS = (
     "p",
     "p_holm",
     "effect_size",
+    "equivalence_bound",
+    "p_tost",
+    "p_tost_holm",
+    "equivalent",
     "note",
 )
 
@@ -266,8 +294,17 @@ def _between_subject_similarity(rows) -> dict[str, float]:
     return {subject: finite_mean(values) for subject, values in totals.items()}
 
 
+def _equivalence_bound(reference_values) -> float:
+    """Convention bound: :data:`EQUIVALENCE_SD_FRACTION` times the reference SD (ddof=1)."""
+    values = np.asarray(reference_values, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size < 2:
+        return float("nan")
+    return EQUIVALENCE_SD_FRACTION * float(np.std(values, ddof=1))
+
+
 def compute_motor_control_tests(analysis: GaitAnalysis, rows: list[dict]) -> list[dict]:
-    """Paired Wilcoxon tests of each policy against its matched reference, per subject."""
+    """Paired Wilcoxon and equivalence tests of each policy against its matched reference, per subject."""
     if not analysis.subject_based:
         return []
     comparisons = [
@@ -298,7 +335,10 @@ def compute_motor_control_tests(analysis: GaitAnalysis, rows: list[dict]) -> lis
             policy_tests.append(("synergy_similarity", channel, "policy-human vs human-human", policy, between))
         for metric, channel, comparison, policy, reference in policy_tests:
             units = sorted(set(policy) & set(reference))
-            result = paired_wilcoxon([policy[u] for u in units], [reference[u] for u in units])
+            policy_values = [policy[u] for u in units]
+            reference_values = [reference[u] for u in units]
+            result = paired_wilcoxon(policy_values, reference_values)
+            equivalence = paired_equivalence(policy_values, reference_values, _equivalence_bound(reference_values))
             tests.append(
                 {
                     "policy_id": run.policy.id,
@@ -315,12 +355,20 @@ def compute_motor_control_tests(analysis: GaitAnalysis, rows: list[dict]) -> lis
                     "p": result["p"],
                     "p_holm": float("nan"),
                     "effect_size": result["effect_size"],
+                    "equivalence_bound": equivalence["bound"],
+                    "p_tost": equivalence["p_tost"],
+                    "p_tost_holm": float("nan"),
+                    "equivalent": False,
                     "note": result["note"],
                 }
             )
         policy_rows = [test for test in tests if test["policy_id"] == run.policy.id]
         for test, corrected in zip(policy_rows, holm_correction([t["p"] for t in policy_rows]), strict=True):
             test["p_holm"] = float(corrected)
+        tost_holm = holm_correction([t["p_tost"] for t in policy_rows])
+        for test, corrected in zip(policy_rows, tost_holm, strict=True):
+            test["p_tost_holm"] = float(corrected)
+            test["equivalent"] = bool(corrected < EQUIVALENCE_ALPHA)
     return tests
 
 

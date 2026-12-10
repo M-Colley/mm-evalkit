@@ -17,8 +17,8 @@ SUBJECTS = [51, 52, 53, 54, 55, 56]
 PHASE = np.linspace(0.0, 1.0, 100)
 
 
-def _burst(centre, width=0.07):
-    return np.exp(-(((PHASE - centre) / width) ** 2))
+def _burst(center, width=0.07):
+    return np.exp(-(((PHASE - center) / width) ** 2))
 
 
 def _human_profile(shift):
@@ -163,3 +163,25 @@ def test_population_datasets_get_no_paired_tests(tmp_path):
         row["unit_id"] for row in rows if row["scope"] == "population" and row["metric"] != "synergy_similarity"
     } == {"population"}
     assert motor_control.compute_motor_control_tests(analysis, rows) == []
+
+
+def test_equivalence_columns_are_written_and_holm_corrected(tmp_path):
+    analysis = _analysis(tmp_path)
+    _, tests_path = motor_control.write_motor_control_metrics(analysis)
+    with tests_path.open(encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        tests = list(reader)
+    assert {"equivalence_bound", "p_tost", "p_tost_holm", "equivalent"} <= set(reader.fieldnames)
+    assert tuple(reader.fieldnames) == motor_control.TEST_FIELDS
+    finite = [t for t in tests if t["p_tost"] != "nan"]
+    assert finite
+    for test in finite:
+        assert float(test["p_tost_holm"]) >= float(test["p_tost"])
+        assert float(test["equivalence_bound"]) > 0
+        assert (test["equivalent"] == "True") == (float(test["p_tost_holm"]) < 0.05)
+
+
+def test_equivalence_bound_is_half_the_reference_sd_and_nan_for_one_value():
+    values = [1.0, 2.0, 4.0, np.nan]
+    assert motor_control._equivalence_bound(values) == 0.5 * np.std([1.0, 2.0, 4.0], ddof=1)
+    assert np.isnan(motor_control._equivalence_bound([1.0, np.nan]))

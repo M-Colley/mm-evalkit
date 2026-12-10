@@ -15,6 +15,7 @@ from mm_evalkit.stats.wilcoxon import (
     compare_per_channel,
     compare_samples,
     holm_correction,
+    paired_equivalence,
     paired_wilcoxon,
     wilcoxon_table,
 )
@@ -200,3 +201,55 @@ def test_wilcoxon_table_skips_comparisons_whose_condition_is_absent():
     )
     assert table.empty
     assert channel_table.empty
+
+
+# --------------------------------------------------------------------------------------
+# Equivalence (TOST)
+# --------------------------------------------------------------------------------------
+
+
+def test_paired_equivalence_accepts_a_tiny_shift_inside_a_wide_bound():
+    rng = np.random.default_rng(0)
+    b = rng.normal(size=20)
+    a = b + 0.01 + 0.05 * rng.normal(size=20)
+    result = paired_equivalence(a, b, bound=0.5)
+    assert result["equivalent"]
+    assert result["p_tost"] == max(result["p_lower"], result["p_upper"])
+    assert result["p_tost"] < 0.05
+    assert result["n"] == 20
+    assert result["bound"] == 0.5
+
+
+def test_paired_equivalence_rejects_a_large_shift():
+    rng = np.random.default_rng(0)
+    b = rng.normal(size=20)
+    a = b + 2.0 + 0.05 * rng.normal(size=20)
+    result = paired_equivalence(a, b, bound=0.5)
+    assert not result["equivalent"]
+    assert result["p_upper"] > 0.5
+    assert result["p_lower"] < 0.05
+
+
+def test_paired_equivalence_matches_scipy_one_sided_tests():
+    from scipy.stats import wilcoxon
+
+    d = np.array([0.1, -0.2, 0.05, 0.3, -0.1, 0.15, 0.02, -0.04])
+    result = paired_equivalence(d, np.zeros_like(d), bound=0.6)
+    assert result["p_lower"] == pytest.approx(wilcoxon(d + 0.6, alternative="greater").pvalue)
+    assert result["p_upper"] == pytest.approx(wilcoxon(d - 0.6, alternative="less").pvalue)
+
+
+def test_paired_equivalence_drops_non_finite_pairs_and_handles_degenerate_input():
+    a = np.array([0.1, np.nan, 0.0, 0.1, -0.1, 0.05, 0.02, 0.01])
+    b = np.zeros(8)
+    assert paired_equivalence(a, b, bound=1.0)["n"] == 7
+    for bound in (0.0, -1.0, np.nan, np.inf):
+        result = paired_equivalence(a, b, bound=bound)
+        assert not result["equivalent"]
+        assert np.isnan(result["p_tost"])
+    one = paired_equivalence([0.1, np.nan], [0.0, 0.0], bound=1.0)
+    assert one["n"] == 1
+    assert np.isnan(one["p_lower"]) and np.isnan(one["p_upper"]) and not one["equivalent"]
+    assert paired_equivalence([], [], bound=1.0)["n"] == 0
+    with pytest.raises(ValueError, match="same shape"):
+        paired_equivalence([1.0], [1.0, 2.0], bound=1.0)
