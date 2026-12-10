@@ -53,9 +53,8 @@ an episode of seconds, MF stays far below the MR limit and recovery is
 negligible, so the final MF of a muscle is F times the time integral of its
 activation to first order. In simulated episodes with periodic burst
 activations, the final MF of every muscle was within 0.9 % of this value for
-episodes of 1 to 3 s. The deviation grew to 2.8 % at 10 s and 7.9 % at 30 s,
-mostly through recovery. ``scripts/simulations/fatigue_linearity.py``
-reproduces these numbers. For episodes of seconds, the ``mf_rate`` of a muscle
+episodes of 1 to 3 s. The deviation grew to 2.8 % at 10 s and 7.9 % at 30 s.
+``scripts/simulations/fatigue_linearity.py`` reproduces these numbers. For episodes of seconds, the ``mf_rate`` of a muscle
 therefore equals F times its mean activation. The lower-limb ``mf_rate`` thus
 ranks policies like a mean activation weighted by the fatigue rate of each
 muscle group.
