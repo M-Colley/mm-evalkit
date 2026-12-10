@@ -79,6 +79,14 @@ def test_every_stage_runs_and_writes_its_artifacts(tmp_path):
     assert "wilcoxon_tests.csv" in written
     assert {name for name in written if name.startswith("wilcoxon_") and name.endswith(".png")}
     assert {name for name in written if name.endswith(".png")} - {"metrics_summary_table.png"}
+    assert {
+        "motor_control_metrics.csv",
+        "rsa_inference.csv",
+        "curve_clusters.csv",
+        "curve_summary.csv",
+        "distribution_tests.csv",
+        "activation_timing_metrics.csv",
+    } <= written
 
 
 def test_a_population_only_analysis_skips_the_subject_split(tmp_path):

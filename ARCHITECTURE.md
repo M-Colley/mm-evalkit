@@ -11,7 +11,8 @@ files and recorded human data.
 | Kinematics | Joint angles | OpenSim IK or a shared retargeted trajectory | RMSE and Pearson waveform correlation |
 | Kinetics | Joint moments and foot-contact forces | OpenSim inverse-dynamics moments and corrected Gait120 force-plate GRF | RMSE and Pearson waveform correlation |
 | Neuromuscular | Muscle activation | EMG | Muscle correlation and representational similarity analysis |
-| Motor control | Muscle activation and raw joint trajectories | EMG and the tracked reference trajectory | Co-contraction index, NMF synergy VAF, count and similarity, SPARC and LDLJ smoothness |
+| Motor control | Muscle activation and raw joint trajectories | EMG and the tracked reference trajectory | Co-contraction index, NMF synergy VAF, count and similarity, SPARC and LDLJ smoothness, muscle on/off timing, 3CC-r fatigue (optional) |
+| Inference | Subject-level profiles and metric samples | Human cohort | RSA noise ceiling and bootstrap intervals, TOST equivalence, cluster-based curve tests, energy-distance distribution tests |
 
 Each metric is reported at its valid population or subject-matched scope. Human
 reference baselines quantify between-subject variability, within-subject
@@ -107,7 +108,11 @@ mm_evalkit/
 │   ├── rsa.py                  # representational similarity
 │   ├── muscle_coordination.py  # co-contraction and NMF synergies (scikit-learn)
 │   ├── smoothness.py           # SPARC and LDLJ (monalysa)
-│   ├── wilcoxon.py             # paired tests and Holm correction
+│   ├── activation_timing.py    # muscle on/off phases (NeuroKit2)
+│   ├── rsa_inference.py        # RSA noise ceiling and intervals (rsatoolbox)
+│   ├── curve_tests.py          # cluster-based permutation tests (MNE)
+│   ├── distribution_tests.py   # energy-distance tests (hyppo)
+│   ├── wilcoxon.py             # paired, equivalence, and Holm tests
 │   └── report.py               # statistical figures
 ├── rendering/
 │   ├── models.py               # RenderClip and shared records
@@ -124,6 +129,8 @@ mm_evalkit/
     │   ├── human_data.py       # human cohort and gait selection
     │   ├── metrics.py / kinetics_metrics.py
     │   ├── motor_control.py    # co-contraction, synergies, smoothness
+    │   ├── rsa_inference.py / curve_tests.py / distribution_tests.py
+    │   ├── activation_timing.py / fatigue.py
     │   ├── references.py / statistics.py
     │   ├── diagnostics.py / reporting.py / plotting/
     │   └── pipeline.py
@@ -132,6 +139,7 @@ mm_evalkit/
         ├── segmentation.py     # repetition boundaries
         ├── rollout.py / trials.py / muscles.py
         ├── metrics.py / references.py / statistics.py
+        ├── motor_control.py    # smoothness and elbow co-contraction
         ├── reporting.py / tables.py / *_plots.py
         └── pipeline.py
 ```

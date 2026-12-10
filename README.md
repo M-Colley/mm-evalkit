@@ -16,7 +16,10 @@ rollout NPZ files with recorded human data at three physiological levels:
   human EMG.
 
 The gait workflows add motor-control metrics: agonist-antagonist co-contraction,
-muscle-synergy structure, and joint-space movement smoothness.
+muscle-synergy structure, joint-space movement smoothness, muscle on/off timing,
+and optional 3CC-r fatigue. They also add RSA noise ceilings, equivalence tests,
+cluster-based curve tests, and distribution tests. The ULTRA-MoCap workflow adds
+smoothness and elbow co-contraction.
 
 The benchmark produces population and subject-matched metrics, human reference
 baselines, statistical reports, figures, and exclusion audits.
@@ -168,6 +171,47 @@ all tests of one policy. Synergy structure depends on the recorded muscles and
 the task (Steele, Tresch & Perreault, 2015), so compare synergy metrics only across policies
 evaluated on the same muscle set. Full references are in the docstrings of
 `mm_evalkit.stats.muscle_coordination` and `mm_evalkit.stats.smoothness`.
+
+Subject-based runs add equivalence tests to `motor_control_tests.csv`. A
+non-significant difference test cannot show that a policy matches humans
+(Lakens, Scheel & Isager, 2018). The columns `p_tost`, `p_tost_holm`, and
+`equivalent` hold two one-sided Wilcoxon signed-rank tests (Schuirmann, 1987)
+against a bound of 0.5 times the between-subject SD of the reference sample. The
+bound is a convention, and a different fraction can change the conclusion.
+
+### Inference, timing, and fatigue metrics
+
+The gait workflows write five further result files for every gait selection.
+
+| File | Computation | Library | Why it matters |
+|---|---|---|---|
+| `rsa_inference.csv` | Lower and upper noise ceiling of the human muscle RDMs (Nili et al., 2014); policy RSA with a 95 % percentile bootstrap interval over subjects (1000 resamples) | `rsatoolbox`, SciPy | An RSA value can only be judged against the ceiling that between-subject variability allows (Schütt et al., 2023). |
+| `curve_clusters.csv`, `curve_summary.csv` | Cluster-based sign-flip permutation tests of per-subject policy-human difference curves over the 100 cycle points, 1000 permutations, Holm over clusters (Maris & Oostenveld, 2007) | MNE-Python | RMSE and correlation cannot locate where in the gait cycle a policy departs from humans. Clusters give the phase ranges (Pataky, 2010). |
+| `distribution_tests.csv` | Energy-distance permutation test of policy against human per-subject profiles (Székely & Rizzo, 2013) and the ratio of mean pairwise distances | `hyppo`, SciPy | Tests whether a subject-matched policy keeps the differences between individuals. A dispersion ratio below 1 means compressed inter-individual variability. |
+| `activation_timing_metrics.csv`, `activation_timing_tests.csv` | Active phases above 20 % of the channel peak, with gaps and bursts shorter than 5 % of the cycle removed; duty cycle and Jaccard overlap of the active phases | NeuroKit2 `signal_binarize` and `events_find`, scikit-learn | Clinical gait EMG is read as on/off phases (Winter & Yack, 1987). A policy can correlate with EMG and still fire in the wrong phase. |
+| `fatigue_metrics.csv` | 3CC-r fatigue of every muscle over each rollout, driven by the recorded activations (Xia & Frey Law, 2008; Looft et al., 2018), with functional muscle-group parameters (Rakshit et al., 2021) | `myo-sim` (optional extra `fatigue`) | Links policy effort to the fatigue model that MyoSuite and HCI ergonomics studies use (Cheema et al., 2020). |
+
+Curve tests skip channels with fewer than 6 subjects, where the exact sign-flip
+test cannot reach p < 0.05. The noise ceiling is reported as a band without an
+interval. Its bootstrap
+reruns the ceiling on every resample, which took 9.5 s per resample for 120
+subjects. The energy test treats the matched subjects as two independent
+samples. Population-only datasets skip the subject-matched parts. NeuroKit2's
+`emg_activation` is avoided in version 0.3.0: it compares a numeric
+`duration_min` with run lengths in samples, and it drops the activity that
+follows a short pause.
+
+Fatigue metrics need `pip install "mm-evalkit[fatigue]"`. The `myo-sim` package
+requires `mujoco<4`, so this extra installs MuJoCo 3. Without it, the stage
+prints a note and writes no file. Gait120 EMG is peak-normalized, so it cannot
+drive the 3CC-r model and no human fatigue reference exists. The values rank
+policies and muscles. Walking episodes are short relative to fatigue time
+constants, so they do not predict endurance.
+
+The ULTRA-MoCap workflow writes `bimanual_motor_control_metrics.csv` and
+`bimanual_motor_control_tests.csv`. They hold SPARC and LDLJ of the primary-joint
+trajectory of every repetition and the biceps-triceps co-contraction index
+(Gribble et al., 2003), with paired Wilcoxon tests over subjects.
 
 Each dataset command documents its complete configuration through `--help`.
 Input archives are validated before analysis starts.
